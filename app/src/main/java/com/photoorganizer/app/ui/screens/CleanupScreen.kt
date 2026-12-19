@@ -1,0 +1,306 @@
+package com.photoorganizer.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.photoorganizer.app.domain.dedup.DuplicateGroup
+import com.photoorganizer.app.domain.dedup.DuplicateGroupType
+import com.photoorganizer.app.domain.dedup.PhotoSimilarityItem
+import com.photoorganizer.app.ui.DuplicateSummaryState
+import java.io.File
+
+@Composable
+fun CleanupScreen(
+    duplicatesState: DuplicateSummaryState,
+    onDeleteSelected: (Set<Long>) -> Unit
+) {
+    var selectedTab by remember { mutableStateOf(DuplicateGroupType.EXACT_MD5) }
+    val activeGroups = if (selectedTab == DuplicateGroupType.EXACT_MD5) {
+        duplicatesState.exactGroups
+    } else {
+        duplicatesState.similarGroups
+    }
+
+    var selectedDeleteIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showConfirmDelete by remember { mutableStateOf(false) }
+
+    // Initialize default selection whenever active groups change (protects recommended original/sharpest photo)
+    LaunchedEffect(activeGroups) {
+        selectedDeleteIds = activeGroups.flatMap { it.defaultSelectedDeleteIds }.toSet()
+    }
+
+    val allItemsMap = remember(activeGroups) {
+        activeGroups.flatMap { it.items }.associateBy { it.mediaId }
+    }
+    val selectedBytes = remember(selectedDeleteIds, allItemsMap) {
+        selectedDeleteIds.sumOf { allItemsMap[it]?.fileSize ?: 0L }
+    }
+    val selectedMbText = String.format("%.1f MB", selectedBytes / (1024.0 * 1024.0))
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("重复与相似清理", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "自动保留原图/最高清照片，勾选多余副本一键释放空间",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Button(
+                onClick = { showConfirmDelete = true },
+                enabled = selectedDeleteIds.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+            ) {
+                Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("清理 ${selectedDeleteIds.size} 张 ($selectedMbText)")
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilterChip(
+                selected = selectedTab == DuplicateGroupType.EXACT_MD5,
+                onClick = { selectedTab = DuplicateGroupType.EXACT_MD5 },
+                label = { Text("完全重复 MD5 (${duplicatesState.exactGroups.size} 组)") }
+            )
+            FilterChip(
+                selected = selectedTab == DuplicateGroupType.SIMILAR_DHASH,
+                onClick = { selectedTab = DuplicateGroupType.SIMILAR_DHASH },
+                label = { Text("相似连拍 dHash (${duplicatesState.similarGroups.size} 组)") }
+            )
+        }
+
+        if (activeGroups.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (selectedTab == DuplicateGroupType.EXACT_MD5) {
+                        "暂未发现完全相同的重复照片"
+                    } else {
+                        "暂未发现相似连拍照片（汉明距离 ≤ 8）"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(activeGroups, key = { it.groupId }) { group ->
+                    DuplicateGroupCard(
+                        group = group,
+                        selectedIds = selectedDeleteIds,
+                        onToggleSelect = { mediaId ->
+                            selectedDeleteIds = if (mediaId in selectedDeleteIds) {
+                                selectedDeleteIds - mediaId
+                            } else {
+                                selectedDeleteIds + mediaId
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showConfirmDelete) {
+        AlertDialog(
+            onDismissRequest = { showConfirmDelete = false },
+            title = { Text("确认清理选中的 ${selectedDeleteIds.size} 张照片？") },
+            text = {
+                Text("预计可释放 $selectedMbText 存储空间。每组中标记为「保留」的原图/最高清照片不会被删除。")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val toDelete = selectedDeleteIds
+                        showConfirmDelete = false
+                        onDeleteSelected(toDelete)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("确认清理")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmDelete = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DuplicateGroupCard(
+    group: DuplicateGroup,
+    selectedIds: Set<Long>,
+    onToggleSelect: (Long) -> Unit
+) {
+    val headerLabel = if (group.type == DuplicateGroupType.EXACT_MD5) {
+        "完全一致 (${group.items.size} 张)"
+    } else {
+        "高度相似连拍 (${group.items.size} 张 · 汉明距离 ≤ ${group.maxHammingDistance})"
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = headerLabel,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(group.items, key = { it.mediaId }) { item ->
+                    val isKeep = item.mediaId == group.recommendedKeepId
+                    val isSelectedForDelete = item.mediaId in selectedIds
+                    DuplicatePhotoTile(
+                        item = item,
+                        isRecommendedKeep = isKeep,
+                        keepLabel = if (group.type == DuplicateGroupType.EXACT_MD5) "保留原图" else "保留最清晰",
+                        isSelectedForDelete = isSelectedForDelete,
+                        onClick = { onToggleSelect(item.mediaId) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DuplicatePhotoTile(
+    item: PhotoSimilarityItem,
+    isRecommendedKeep: Boolean,
+    keepLabel: String,
+    isSelectedForDelete: Boolean,
+    onClick: () -> Unit
+) {
+    val imgModel: Any = remember(item.filePath, item.contentUri) {
+        File(item.filePath).takeIf { it.exists() } ?: item.contentUri
+    }
+    val sizeKb = item.fileSize / 1024
+
+    Column(
+        modifier = Modifier
+            .width(136.dp)
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(136.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            AsyncImage(
+                model = imgModel,
+                contentDescription = item.fileName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            if (isRecommendedKeep && !isSelectedForDelete) {
+                Surface(
+                    color = Color(0xFF2E7D32).copy(alpha = 0.9f),
+                    shape = RoundedCornerShape(bottomEnd = 10.dp),
+                    modifier = Modifier.align(Alignment.TopStart)
+                ) {
+                    Text(
+                        text = keepLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Icon(
+                imageVector = if (isSelectedForDelete) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                contentDescription = if (isSelectedForDelete) "已选中清理" else "保留",
+                tint = if (isSelectedForDelete) MaterialTheme.colorScheme.error else Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(24.dp)
+            )
+        }
+
+        Text(
+            text = item.fileName,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "${item.width}×${item.height} · ${sizeKb} KB",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
