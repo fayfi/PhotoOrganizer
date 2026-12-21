@@ -1,72 +1,197 @@
 package com.photoorganizer.app.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-private val LightColors = lightColorScheme(
-    primary = Color(0xFFC85D32),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFFDBD0),
-    onPrimaryContainer = Color(0xFF3E1202),
-    secondary = Color(0xFF5D5F53),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE3E4D5),
-    onSecondaryContainer = Color(0xFF1A1C13),
-    tertiary = Color(0xFF33658A),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFD2E5F5),
-    onTertiaryContainer = Color(0xFF0A1E2E),
-    background = Color(0xFFFAF7F4),
-    onBackground = Color(0xFF1E1B18),
-    surface = Color(0xFFFAF7F4),
-    onSurface = Color(0xFF1E1B18),
-    surfaceVariant = Color(0xFFF0E8E2),
-    onSurfaceVariant = Color(0xFF52443D),
-    outline = Color(0xFF85746C),
-    error = Color(0xFFBA1A1A),
-    onError = Color(0xFFFFFFFF)
+enum class AppThemeMode(
+    val id: String,
+    val displayName: String,
+    val subtitle: String,
+    val previewBgHex: Long,
+    val previewCardHex: Long,
+    val previewAccentHex: Long,
+    val isDark: Boolean
+) {
+    WARM_EDITORIAL(
+        id = "WARM_EDITORIAL",
+        displayName = "宣纸暖白",
+        subtitle = "温润纸感 · 默认",
+        previewBgHex = 0xFFF6F4EF,
+        previewCardHex = 0xFFFFFFFF,
+        previewAccentHex = 0xFFB86B4B,
+        isDark = false
+    ),
+    PURE_WHITE(
+        id = "PURE_WHITE",
+        displayName = "极简纯白",
+        subtitle = "通透明快",
+        previewBgHex = 0xFFF5F6F8,
+        previewCardHex = 0xFFFFFFFF,
+        previewAccentHex = 0xFF2F6BFF,
+        isDark = false
+    ),
+    DARK_NIGHT(
+        id = "DARK_NIGHT",
+        displayName = "暗夜深色",
+        subtitle = "静谧护眼",
+        previewBgHex = 0xFF0D0F13,
+        previewCardHex = 0xFF181C24,
+        previewAccentHex = 0xFFA5B4FC,
+        isDark = true
+    );
+
+    companion object {
+        fun fromId(id: String?): AppThemeMode =
+            entries.firstOrNull { it.id == id } ?: WARM_EDITORIAL
+    }
+}
+
+@Immutable
+data class EditorialColors(
+    val background: Color,
+    val card: Color,
+    val softSurface: Color,
+    val ink: Color,
+    val muted: Color,
+    val accent: Color,
+    val accentSoft: Color,
+    val onAccent: Color,
+    val border: Color,
+    val success: Color,
+    val successSoft: Color,
+    val danger: Color,
+    val dangerSoft: Color,
+    val navPillSurface: Color,
+    val isDark: Boolean
 )
 
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFFFFB59A),
-    onPrimary = Color(0xFF5D1D06),
-    primaryContainer = Color(0xFF813619),
-    onPrimaryContainer = Color(0xFFFFDBD0),
-    secondary = Color(0xFFC7C8BA),
-    onSecondary = Color(0xFF303127),
-    secondaryContainer = Color(0xFF46483D),
-    onSecondaryContainer = Color(0xFFE3E4D5),
-    tertiary = Color(0xFFA0CBE8),
-    onTertiary = Color(0xFF00344D),
-    tertiaryContainer = Color(0xFF164C6D),
-    onTertiaryContainer = Color(0xFFD2E5F5),
-    background = Color(0xFF161311),
-    onBackground = Color(0xFFECE0DA),
-    surface = Color(0xFF161311),
-    onSurface = Color(0xFFECE0DA),
-    surfaceVariant = Color(0xFF28221F),
-    onSurfaceVariant = Color(0xFFD7C2B9),
-    outline = Color(0xFFA08D85)
+private val WarmEditorialPalette = EditorialColors(
+    background = Color(0xFFF6F4EF),
+    card = Color(0xFFFFFFFF),
+    softSurface = Color(0xFFECE8DF),
+    ink = Color(0xFF1E1C19),
+    muted = Color(0xFF7D7870),
+    accent = Color(0xFFB86B4B),
+    accentSoft = Color(0x1CB86B4B), // rgba(184,107,75,0.11)
+    onAccent = Color(0xFFFFFFFF),
+    border = Color(0xFFE5E0D8),
+    success = Color(0xFF2E7D5B),
+    successSoft = Color(0x1A2E7D5B),
+    danger = Color(0xFFC2413B),
+    dangerSoft = Color(0x1AC2413B),
+    navPillSurface = Color(0xF5FFFFFF),
+    isDark = false
 )
+
+private val PureWhitePalette = EditorialColors(
+    background = Color(0xFFF5F6F8),
+    card = Color(0xFFFFFFFF),
+    softSurface = Color(0xFFEBEEF3),
+    ink = Color(0xFF111318),
+    muted = Color(0xFF6F7682),
+    accent = Color(0xFF2F6BFF),
+    accentSoft = Color(0x1C2F6BFF),
+    onAccent = Color(0xFFFFFFFF),
+    border = Color(0xFFE2E6EE),
+    success = Color(0xFF1E8E5A),
+    successSoft = Color(0x1A1E8E5A),
+    danger = Color(0xFFD9383A),
+    dangerSoft = Color(0x1AD9383A),
+    navPillSurface = Color(0xF5FFFFFF),
+    isDark = false
+)
+
+private val DarkNightPalette = EditorialColors(
+    background = Color(0xFF0D0F13),
+    card = Color(0xFF181C24),
+    softSurface = Color(0xFF232834),
+    ink = Color(0xFFF2F4F8),
+    muted = Color(0xFF8E95A5),
+    accent = Color(0xFFA5B4FC),
+    accentSoft = Color(0x26A5B4FC),
+    onAccent = Color(0xFF111524),
+    border = Color(0xFF2B3140),
+    success = Color(0xFF4ADE80),
+    successSoft = Color(0x224ADE80),
+    danger = Color(0xFFF87171),
+    dangerSoft = Color(0x22F87171),
+    navPillSurface = Color(0xF0181C24),
+    isDark = true
+)
+
+val LocalEditorialColors = staticCompositionLocalOf { WarmEditorialPalette }
+
+object EditorialTheme {
+    val colors: EditorialColors
+        @Composable get() = LocalEditorialColors.current
+}
+
+private fun EditorialColors.toMaterialColorScheme() = if (isDark) {
+    darkColorScheme(
+        primary = accent,
+        onPrimary = onAccent,
+        primaryContainer = softSurface,
+        onPrimaryContainer = ink,
+        secondary = muted,
+        onSecondary = background,
+        secondaryContainer = softSurface,
+        onSecondaryContainer = ink,
+        background = background,
+        onBackground = ink,
+        surface = card,
+        onSurface = ink,
+        surfaceVariant = softSurface,
+        onSurfaceVariant = muted,
+        outline = border,
+        outlineVariant = border,
+        error = danger,
+        onError = Color(0xFF1B0909)
+    )
+} else {
+    lightColorScheme(
+        primary = accent,
+        onPrimary = onAccent,
+        primaryContainer = accentSoft.copy(alpha = 0.16f),
+        onPrimaryContainer = ink,
+        secondary = muted,
+        onSecondary = Color.White,
+        secondaryContainer = softSurface,
+        onSecondaryContainer = ink,
+        background = background,
+        onBackground = ink,
+        surface = card,
+        onSurface = ink,
+        surfaceVariant = softSurface,
+        onSurfaceVariant = muted,
+        outline = border,
+        outlineVariant = border,
+        error = danger,
+        onError = Color.White
+    )
+}
 
 private val AppTypography = Typography(
     headlineSmall = TextStyle(
-        fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 23.sp,
+        lineHeight = 30.sp,
+        letterSpacing = (-0.3).sp
     ),
     titleLarge = TextStyle(
         fontWeight = FontWeight.SemiBold,
         fontSize = 20.sp,
-        lineHeight = 26.sp
+        lineHeight = 26.sp,
+        letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
         fontWeight = FontWeight.SemiBold,
@@ -86,23 +211,35 @@ private val AppTypography = Typography(
     bodySmall = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 16.sp
+        lineHeight = 17.sp
     ),
     labelMedium = TextStyle(
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp
+    ),
+    labelSmall = TextStyle(
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 14.sp
     )
 )
 
 @Composable
 fun PhotoOrganizerTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: AppThemeMode = AppThemeMode.WARM_EDITORIAL,
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        typography = AppTypography,
-        content = content
-    )
+    val palette = when (themeMode) {
+        AppThemeMode.WARM_EDITORIAL -> WarmEditorialPalette
+        AppThemeMode.PURE_WHITE -> PureWhitePalette
+        AppThemeMode.DARK_NIGHT -> DarkNightPalette
+    }
+    CompositionLocalProvider(LocalEditorialColors provides palette) {
+        MaterialTheme(
+            colorScheme = palette.toMaterialColorScheme(),
+            typography = AppTypography,
+            content = content
+        )
+    }
 }

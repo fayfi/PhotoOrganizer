@@ -1,22 +1,21 @@
 package com.photoorganizer.app.domain.cloud
 
 import com.photoorganizer.app.domain.classifier.CategoryRule
+import com.photoorganizer.app.domain.classifier.CategoryTaxonomyHelper
 import com.photoorganizer.app.domain.classifier.DefaultCategories
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 
 /**
- * Parses structured JSON output from an OpenAI-compatible vision model for a 4x4 contact sheet
- * labeled #01..#16. Tolerates markdown code fences, wrapper objects (e.g. {"results": [...]})
- * or raw JSON arrays, and validates categories against the active rule taxonomy.
+ * Parses structured JSON output from OpenAI-compatible vision models for:
+ * 1) 4x4 contact sheet classification (#01..#16)
+ * 2) AI auto-clustering new category proposals (1-3 concise Chinese categories)
+ * 3) Connectivity / auth test responses
  */
 object CloudContactSheetParser {
 
@@ -50,9 +49,10 @@ object CloudContactSheetParser {
             else -> return emptyList()
         }
 
-        val validByPair = activeRules.associateBy { it.mainCategory to it.subCategory }
-        val validBySub = activeRules.associateBy { it.subCategory }
-        val defaultSubByMain = activeRules.groupBy { it.mainCategory }.mapValues { it.value.first() }
+        val enabledRules = CategoryTaxonomyHelper.filterActiveRules(activeRules)
+        val validByPair = enabledRules.associateBy { it.mainCategory to it.subCategory }
+        val validBySub = enabledRules.associateBy { it.subCategory }
+        val defaultSubByMain = enabledRules.groupBy { it.mainCategory }.mapValues { it.value.first() }
 
         val results = mutableListOf<ContactSheetSlotResult>()
         val seenSlots = mutableSetOf<Int>()
@@ -67,7 +67,6 @@ object CloudContactSheetParser {
             val conf = obj.floatField("confidence", "score")?.coerceIn(0.1f, 0.99f) ?: 0.86f
             val summary = obj.stringField("reason", "summary", "note")?.trim().orEmpty()
 
-            // Validate against active taxonomy
             val matchedRule = validByPair[rawMain to rawSub]
                 ?: validBySub[rawSub]
                 ?: defaultSubByMain[rawMain]
@@ -87,21 +86,212 @@ object CloudContactSheetParser {
         return results.sortedBy { it.slotNumber }
     }
 
+    /**
+     * Builds the system prompt for 4x4 contact-sheet classification, dynamically injecting
+     * user-defined descriptions and keywords so custom categories work seamlessly with cloud AI.
+     */
     fun buildSystemPrompt(activeRules: List<CategoryRule>): String {
-        val grouped = activeRules.groupBy { it.mainCategory }
+        val enabledRules = CategoryTaxonomyHelper.filterActiveRules(activeRules)
+        val grouped = enabledRules.groupBy { it.mainCategory }
         val taxonomyLines = buildString {
             grouped.entries.forEachIndexed { idx, (main, subs) ->
                 append("${idx + 1}. $main: ")
-                appendLine(subs.joinToString(" / ") { it.subCategory })
+                val subDescriptions = subs.joinToString(" / ") { rule ->
+                    val extras = buildList {
+                        if (rule.description.isNotBlank()) add("说明:${rule.description.trim()}")
+                        if (rule.isUserCustom && rule.keywords.isNotEmpty()) {
+                            add("关键词:${rule.keywords.take(6).joinToString("、")}")
+                        }
+                    }
+                    if (extras.isEmpty()) {
+                        rule.subCategory
+                    } else {
+                        "${rule.subCategory}（${extras.joinToString("；")}）"
+                    }
+                }
+                appendLine(subDescriptions)
             }
         }
         return """
 你是一个专业的中文相册分类助手。用户会发给你一张 4x4 拼图（最多 16 张缩略图），每张图的左上角标有编号 #01 到 #16。
-请严格从以下分类体系中为每个可见编号选择最合适的一级大类(mainCategory)和二级子类(subCategory)：
+请严格从以下分类体系中为每个可见编号选择最合适的一级大类(mainCategory)和二级子类(subCategory)，并优先参考用户自定义的说明和关键词：
 $taxonomyLines
 仅输出标准 JSON，不要添加额外解释，格式如下：
-{"results":[{"slot":"#01","mainCategory":"一级大类","subCategory":"二级子类","confidence":0.88,"reason":"简短理由"}]}
+{"results":[{"slot":"#01","mainCategory":"一级大类","subCategory":"二级子类","confidence":0.88,"reason":"简短中文理由"}]}
         """.trimIndent()
+    }
+
+    /**
+     * Builds the prompt asking the vision LLM to discover 1-3 new concise Chinese categories
+     * from a 4x4 contact sheet of uncategorized/pending photos.
+     */
+    fun buildAutoClusterSystemPrompt(existingMainCategories: List<String>): String {
+        val existingList = existingMainCategories.distinct().joinToString("、").ifBlank { "暂无" }
+        return """
+你是一个专业的中文相册整理顾问。用户会发送一张 4x4 拼图（最多 16 张待整理照片，编号 #01 到 #16）。
+请观察这些照片的共同主题，提议 1 到 3 个简洁、自然的中文新相册分类名称（2~8个字，例如「咖啡探店」「装修灵感」「手账手绘」），不要照搬已有分类（已有：$existingList）。
+每个提议分类必须给出：一句简洁描述(description)、3~6个中文关键词(keywords)、以及应归入该分类的编号列表(slots)。
+仅输出标准 JSON，不要包含额外文字，格式如下：
+{"proposals":[{"name":"咖啡探店","description":"咖啡拉花、甜品与店铺氛围照","keywords":["咖啡","拿铁","甜品","探店"],"slots":["#01","#04","#07"]}]}
+        """.trimIndent()
+    }
+
+    /**
+     * Parses AI auto-cluster new-category proposals from LLM response text.
+     */
+    fun parseClusterProposals(
+        rawContent: String,
+        maxSlots: Int = 16
+    ): List<CloudClusterProposal> {
+        if (rawContent.isBlank()) return emptyList()
+
+        val jsonCandidate = extractJsonPayload(rawContent) ?: return emptyList()
+        val rootElement = runCatching { json.parseToJsonElement(jsonCandidate) }.getOrNull()
+            ?: return emptyList()
+
+        val proposalsArray: JsonArray = when (rootElement) {
+            is JsonArray -> rootElement
+            is JsonObject -> {
+                val nested = rootElement["proposals"]
+                    ?: rootElement["categories"]
+                    ?: rootElement["clusters"]
+                    ?: rootElement["results"]
+                nested as? JsonArray ?: return emptyList()
+            }
+            else -> return emptyList()
+        }
+
+        val parsed = mutableListOf<CloudClusterProposal>()
+        val seenNames = mutableSetOf<String>()
+
+        for ((index, element) in proposalsArray.withIndex()) {
+            val obj = element as? JsonObject ?: continue
+            val name = obj.stringField("name", "categoryName", "category", "title")?.trim().orEmpty()
+            if (name.isEmpty() || !seenNames.add(name.lowercase())) continue
+
+            val description = obj.stringField("description", "desc", "summary", "reason")?.trim().orEmpty()
+            val keywords = parseStringList(obj["keywords"] ?: obj["tags"])
+            val slots = parseSlotList(obj["slots"] ?: obj["items"] ?: obj["photoIds"], maxSlots)
+            if (slots.isEmpty()) continue
+
+            parsed.add(
+                CloudClusterProposal(
+                    proposalId = "proposal_${index + 1}_${name.hashCode()}",
+                    categoryName = name,
+                    description = description.ifBlank { keywords.take(4).joinToString("、") },
+                    keywords = keywords.ifEmpty { listOf(name) },
+                    slotNumbers = slots
+                )
+            )
+            if (parsed.size >= 3) break
+        }
+
+        return parsed
+    }
+
+    /**
+     * Pure testable parser for cloud API connectivity check responses.
+     */
+    fun parseConnectionTestResponse(
+        httpCode: Int?,
+        responseBody: String?,
+        exceptionMessage: String? = null
+    ): CloudConnectionTestResult {
+        if (exceptionMessage != null) {
+            val cleanErr = exceptionMessage.trim().take(120)
+            return CloudConnectionTestResult(
+                success = false,
+                httpCode = null,
+                message = "网络连接失败：${cleanErr.ifBlank { "请检查网络或 Base URL" }}"
+            )
+        }
+
+        val code = httpCode ?: return CloudConnectionTestResult(
+            success = false,
+            httpCode = null,
+            message = "未收到服务端响应，请检查网络连接"
+        )
+
+        val apiErrMsg = extractApiErrorMessage(responseBody)
+
+        return when (code) {
+            in 200..299 -> CloudConnectionTestResult(
+                success = true,
+                httpCode = code,
+                message = "连接成功，AI 视觉引擎已就绪"
+            )
+            401, 403 -> CloudConnectionTestResult(
+                success = false,
+                httpCode = code,
+                message = buildString {
+                    append("认证失败（HTTP $code）：API Key 无效或无模型访问权限")
+                    if (!apiErrMsg.isNullOrBlank()) append("（$apiErrMsg）")
+                }
+            )
+            404 -> CloudConnectionTestResult(
+                success = false,
+                httpCode = code,
+                message = buildString {
+                    append("接口或模型不存在（HTTP 404）：请检查 Base URL 与模型名称")
+                    if (!apiErrMsg.isNullOrBlank()) append("（$apiErrMsg）")
+                }
+            )
+            429 -> CloudConnectionTestResult(
+                success = false,
+                httpCode = code,
+                message = "请求限流或额度不足（HTTP 429）：请检查 API 账户余额"
+            )
+            in 500..599 -> CloudConnectionTestResult(
+                success = false,
+                httpCode = code,
+                message = "云端服务暂时异常（HTTP $code），请稍后重试"
+            )
+            else -> CloudConnectionTestResult(
+                success = false,
+                httpCode = code,
+                message = buildString {
+                    append("连接异常（HTTP $code）")
+                    if (!apiErrMsg.isNullOrBlank()) append("：$apiErrMsg")
+                }
+            )
+        }
+    }
+
+    private fun extractApiErrorMessage(responseBody: String?): String? {
+        if (responseBody.isNullOrBlank()) return null
+        val elem = runCatching { json.parseToJsonElement(responseBody) }.getOrNull() as? JsonObject
+            ?: return responseBody.trim().take(80)
+        val errObj = elem["error"] as? JsonObject
+        val msg = errObj?.stringField("message", "code")
+            ?: elem.stringField("message", "detail", "error")
+        return msg?.trim()?.take(100)
+    }
+
+    private fun parseStringList(elem: kotlinx.serialization.json.JsonElement?): List<String> {
+        return when (elem) {
+            is JsonArray -> elem.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            is JsonPrimitive -> elem.contentOrNull.orEmpty()
+                .split(",", "，", "、", " ")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            else -> emptyList()
+        }
+    }
+
+    private fun parseSlotList(elem: kotlinx.serialization.json.JsonElement?, maxSlots: Int): List<Int> {
+        val array = elem as? JsonArray ?: return emptyList()
+        val slots = LinkedHashSet<Int>()
+        for (item in array) {
+            val prim = item as? JsonPrimitive ?: continue
+            val num = prim.intOrNull ?: Regex("""\d+""").find(prim.contentOrNull.orEmpty())?.value?.toIntOrNull()
+            if (num != null && num in 1..maxSlots) {
+                slots.add(num)
+            }
+        }
+        return slots.sorted()
     }
 
     private fun extractJsonPayload(raw: String): String? {

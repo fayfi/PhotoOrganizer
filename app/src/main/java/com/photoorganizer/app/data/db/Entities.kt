@@ -11,13 +11,20 @@ object SyncStatus {
     const val SYNCED = "SYNCED"
 }
 
+object ReviewStatus {
+    const val PENDING = "PENDING"
+    const val CONFIRMED = "CONFIRMED"
+    const val SKIPPED = "SKIPPED"
+}
+
 @Entity(
     tableName = "photos",
     indices = [
         Index(value = ["filePath"], unique = true),
         Index(value = ["mainCategory", "subCategory"]),
         Index(value = ["md5Hash"]),
-        Index(value = ["syncStatus"])
+        Index(value = ["syncStatus"]),
+        Index(value = ["reviewStatus"])
     ]
 )
 data class PhotoEntity(
@@ -50,7 +57,8 @@ data class PhotoEntity(
     val dHash: Long? = null,
     val syncStatus: String = SyncStatus.VIRTUAL,
     val syncedPath: String? = null,
-    val lastAnalyzedModifiedSec: Long = 0L
+    val lastAnalyzedModifiedSec: Long = 0L,
+    val reviewStatus: String = ReviewStatus.PENDING
 )
 
 @Fts4(contentEntity = PhotoEntity::class)
@@ -77,7 +85,9 @@ data class CategoryDefinitionEntity(
     val labelHintsCsv: String = "",
     val packageHintsCsv: String = "",
     val isPrivacySensitive: Boolean = false,
-    val isUserCustom: Boolean = false
+    val isUserCustom: Boolean = false,
+    val description: String = "",
+    val isEnabled: Boolean = true
 ) {
     fun toRule(): CategoryRule = CategoryRule(
         id = id,
@@ -85,11 +95,13 @@ data class CategoryDefinitionEntity(
         subCategory = subCategory,
         mainOrder = mainOrder,
         subOrder = subOrder,
-        keywords = keywordsCsv.split(",", "，", "\n").map { it.trim() }.filter { it.isNotEmpty() },
+        keywords = keywordsCsv.split(",", "，", "、", "\n").map { it.trim() }.filter { it.isNotEmpty() },
         labelHints = labelHintsCsv.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() },
         packageHints = packageHintsCsv.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() },
         isPrivacySensitive = isPrivacySensitive,
-        isUserCustom = isUserCustom
+        isUserCustom = isUserCustom,
+        description = description,
+        isEnabled = isEnabled
     )
 
     companion object {
@@ -103,7 +115,9 @@ data class CategoryDefinitionEntity(
             labelHintsCsv = rule.labelHints.joinToString(", "),
             packageHintsCsv = rule.packageHints.joinToString(", "),
             isPrivacySensitive = rule.isPrivacySensitive,
-            isUserCustom = rule.isUserCustom
+            isUserCustom = rule.isUserCustom,
+            description = rule.description,
+            isEnabled = rule.isEnabled
         )
     }
 }

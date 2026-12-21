@@ -5,15 +5,21 @@ import android.content.Context
 import android.os.Build
 import android.provider.MediaStore
 import com.photoorganizer.app.data.db.AppDatabase
+import com.photoorganizer.app.data.db.CategoryDefinitionEntity
 import com.photoorganizer.app.data.db.PhotoEntity
+import com.photoorganizer.app.data.db.ReviewStatus
 import com.photoorganizer.app.data.db.SyncStatus
 import com.photoorganizer.app.data.prefs.AppSettings
 import com.photoorganizer.app.data.prefs.AppSettingsRepository
+import com.photoorganizer.app.domain.classifier.CategoryTaxonomyHelper
 import com.photoorganizer.app.domain.classifier.CjkTokenizer
 import com.photoorganizer.app.domain.classifier.ClassificationInput
 import com.photoorganizer.app.domain.classifier.ClassificationSource
 import com.photoorganizer.app.domain.classifier.HybridClassifier
 import com.photoorganizer.app.domain.classifier.RuleClassifier
+import com.photoorganizer.app.domain.cloud.CloudClusterOutcome
+import com.photoorganizer.app.domain.cloud.CloudClusterProposal
+import com.photoorganizer.app.domain.cloud.CloudStrategyMode
 import com.photoorganizer.app.domain.cloud.CloudVisionClient
 import com.photoorganizer.app.domain.cloud.ContactSheetBuilder
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +75,9 @@ class PhotoScanManager(
         withContext(Dispatchers.IO) {
             database.ensureDefaultCategoriesSeeded()
             val settings = settingsRepository.getSettingsOnce()
-            val activeRules = database.categoryDao().getAllOnce().map { it.toRule() }
+            val activeRules = CategoryTaxonomyHelper.filterActiveRules(
+                database.categoryDao().getAllOnce().map { it.toRule() }
+            )
             val photoDao = database.photoDao()
 
             _progress.value = ScanProgress(
@@ -116,6 +124,7 @@ class PhotoScanManager(
 
             var processedCount = 0
             var newlyIndexed = 0
+            val newlySavedPhotos = mutableListOf<PhotoEntity>()
 
             for (item in toProcess) {
                 processedCount++
@@ -151,6 +160,12 @@ class PhotoScanManager(
                 val finalConf = if (keepManual) 1.0f else classification.confidence
                 val finalSource = if (keepManual) ClassificationSource.MANUAL.code else classification.source.code
                 val finalReason = if (keepManual) existingEntity!!.classificationReason else classification.reason
+
+                val reviewStatus = when {
+                    keepManual -> ReviewStatus.CONFIRMED
+                    existingEntity?.reviewStatus == ReviewStatus.CONFIRMED && !forceReanalyze -> ReviewStatus.CONFIRMED
+                    else -> ReviewStatus.PENDING
+                }
 
                 val isSyncedFolder = item.filePath.replace('\\', '/').contains("/Pictures/拾光分类/", ignoreCase = true)
                 val syncStatus = when {
@@ -197,13 +212,74 @@ class PhotoScanManager(
                     dHash = localAnalysis.dHash,
                     syncStatus = syncStatus,
                     syncedPath = existingEntity?.syncedPath ?: if (isSyncedFolder) item.filePath else null,
-                    lastAnalyzedModifiedSec = item.dateModifiedSec
+                    lastAnalyzedModifiedSec = item.dateModifiedSec,
+                    reviewStatus = reviewStatus
                 )
                 photoDao.upsert(entity)
+                newlySavedPhotos.add(entity)
                 newlyIndexed++
             }
 
-            val summary = "扫描完成：新增/更新 $newlyIndexed 张，跳过未变更 $skipped 张"
+            // Optional automatic Cloud 4x4 refinement based on user's selected CloudStrategyMode
+            var cloudRefined = 0
+            val cloudConfig = settings.cloudConfig
+            if (cloudConfig.isReady && newlySavedPhotos.isNotEmpty()) {
+                val cloudTargets = when (cloudConfig.strategyMode) {
+                    CloudStrategyMode.OFFLINE_ONLY -> emptyList()
+                    CloudStrategyMode.CONTACT_SHEET_FALLBACK -> newlySavedPhotos.filter {
+                        !it.isPrivateLocalOnly &&
+                            it.classificationSource != ClassificationSource.MANUAL.code &&
+                            it.confidence < cloudConfig.confidenceThreshold
+                    }.take(32)
+                    CloudStrategyMode.FULL_AI_AUTO_CLUSTER -> newlySavedPhotos.filter {
+                        !it.isPrivateLocalOnly &&
+                            it.classificationSource != ClassificationSource.MANUAL.code
+                    }.take(64)
+                }
+
+                if (cloudTargets.isNotEmpty()) {
+                    val batches = cloudTargets.chunked(ContactSheetBuilder.MAX_BATCH_SIZE)
+                    batches.forEachIndexed { idx, batch ->
+                        _progress.value = ScanProgress(
+                            isScanning = true,
+                            phase = "云端 4×4 拼图精修 (${idx + 1}/${batches.size} 批)",
+                            processed = idx,
+                            total = batches.size
+                        )
+                        val outcome = cloudClient.classifyBatch(context, cloudConfig, batch, activeRules)
+                        if (outcome.errorMessage == null) {
+                            for ((mediaId, slotResult) in outcome.updatedByMediaId) {
+                                val photo = photoDao.getById(mediaId) ?: continue
+                                val searchTokens = CjkTokenizer.buildSearchTokens(
+                                    photo.fileName,
+                                    photo.sourceAppLabel,
+                                    slotResult.mainCategory,
+                                    slotResult.subCategory,
+                                    photo.ocrText,
+                                    photo.imageLabels
+                                )
+                                photoDao.update(
+                                    photo.copy(
+                                        mainCategory = slotResult.mainCategory,
+                                        subCategory = slotResult.subCategory,
+                                        confidence = slotResult.confidence,
+                                        classificationSource = ClassificationSource.CLOUD_SHEET.code,
+                                        classificationReason = "云端4x4拼图: ${slotResult.summary.ifBlank { slotResult.subCategory }}",
+                                        ocrSearchTokens = searchTokens
+                                    )
+                                )
+                                cloudRefined++
+                            }
+                        }
+                    }
+                }
+            }
+
+            val summary = buildString {
+                append("扫描完成：新增/更新 $newlyIndexed 张")
+                if (cloudRefined > 0) append("，云端精修 $cloudRefined 张")
+                if (skipped > 0) append("，跳过未变更 $skipped 张")
+            }
             val done = ScanProgress(
                 isScanning = false,
                 phase = "完成",
@@ -220,19 +296,21 @@ class PhotoScanManager(
 
     /**
      * Re-runs Layer-1 + Layer-2 hybrid classification purely from stored OCR/labels/metadata
-     * whenever the user edits category definitions or keywords in Settings (no ML Kit re-run needed).
+     * whenever the user edits category definitions, creates a custom category, or switches preset packs.
      */
     suspend fun reclassifyAllLocally(): Int = scanMutex.withLock {
         withContext(Dispatchers.IO) {
             database.ensureDefaultCategoriesSeeded()
             val settings = settingsRepository.getSettingsOnce()
-            val activeRules = database.categoryDao().getAllOnce().map { it.toRule() }
+            val activeRules = CategoryTaxonomyHelper.filterActiveRules(
+                database.categoryDao().getAllOnce().map { it.toRule() }
+            )
             val photoDao = database.photoDao()
             val allPhotos = photoDao.getAllPhotosOnce()
 
             _progress.value = ScanProgress(
                 isScanning = true,
-                phase = "正在按最新关键词本地重分类...",
+                phase = "正在按最新分类规则本地重匹配...",
                 processed = 0,
                 total = allPhotos.size
             )
@@ -282,7 +360,7 @@ class PhotoScanManager(
                 if ((idx + 1) % 20 == 0 || idx + 1 == allPhotos.size) {
                     _progress.value = ScanProgress(
                         isScanning = true,
-                        phase = "本地重分类 (${idx + 1}/${allPhotos.size})",
+                        phase = "本地重匹配 (${idx + 1}/${allPhotos.size})",
                         processed = idx + 1,
                         total = allPhotos.size
                     )
@@ -294,7 +372,7 @@ class PhotoScanManager(
                 phase = "完成",
                 processed = allPhotos.size,
                 total = allPhotos.size,
-                lastSummary = "已按最新规则重分类 $updated 张照片（保留手动分类项）"
+                lastSummary = "已按最新规则重匹配 $updated 张照片（保留手动归档项）"
             )
             updated
         }
@@ -307,11 +385,13 @@ class PhotoScanManager(
         withContext(Dispatchers.IO) {
             val settings = settingsRepository.getSettingsOnce()
             val config = settings.cloudConfig
-            if (!config.isReady) {
-                return@withContext "请先开启云端拼图兜底并填写有效的 API Key"
+            if (!config.isConfigured) {
+                return@withContext "请先在 AI 引擎中填写有效的 API Key"
             }
 
-            val activeRules = database.categoryDao().getAllOnce().map { it.toRule() }
+            val activeRules = CategoryTaxonomyHelper.filterActiveRules(
+                database.categoryDao().getAllOnce().map { it.toRule() }
+            )
             val photoDao = database.photoDao()
             val candidates = photoDao.getCloudFallbackCandidates(
                 threshold = config.confidenceThreshold,
@@ -329,7 +409,7 @@ class PhotoScanManager(
             batches.forEachIndexed { batchIdx, batch ->
                 _progress.value = ScanProgress(
                     isScanning = true,
-                    phase = "云端 4x4 拼图兜底 (${batchIdx + 1}/${batches.size} 批)",
+                    phase = "云端 4×4 拼图精修 (${batchIdx + 1}/${batches.size} 批)",
                     processed = batchIdx,
                     total = batches.size
                 )
@@ -368,7 +448,7 @@ class PhotoScanManager(
                 "云端分类失败：$lastError"
             } else {
                 buildString {
-                    append("云端 4x4 拼图完成：已精修 $totalUpdated 张")
+                    append("云端 4×4 拼图完成：已精修 $totalUpdated 张")
                     if (totalSkippedPrivate > 0) append("，隐私盾已拦截 $totalSkippedPrivate 张")
                     if (lastError != null) append("（部分批次异常：$lastError）")
                 }
@@ -383,6 +463,108 @@ class PhotoScanManager(
             )
             summary
         }
+    }
+
+    /**
+     * Packs up to 16 pending/low-confidence non-private photos into a 4x4 contact sheet and
+     * asks the cloud vision LLM to propose 1-3 new Chinese categories.
+     */
+    suspend fun proposeNewCategoriesWithCloud(): CloudClusterOutcome = scanMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val settings = settingsRepository.getSettingsOnce()
+            val config = settings.cloudConfig
+            if (!config.isConfigured) {
+                return@withContext CloudClusterOutcome(emptyList(), 0, 0, "请先配置 AI 视觉引擎 API Key")
+            }
+
+            val photoDao = database.photoDao()
+            val existingMains = database.categoryDao().getAllOnce().map { it.mainCategory }.distinct()
+            val candidates = photoDao.getAutoClusterCandidates(
+                threshold = config.confidenceThreshold,
+                limit = ContactSheetBuilder.MAX_BATCH_SIZE
+            )
+            if (candidates.isEmpty()) {
+                return@withContext CloudClusterOutcome(emptyList(), 0, 0, "暂无可聚类的非隐私待整理照片")
+            }
+
+            _progress.value = ScanProgress(
+                isScanning = true,
+                phase = "AI 正在打包 ${candidates.size} 张照片聚类提议新分类...",
+                processed = 0,
+                total = 1
+            )
+
+            val outcome = cloudClient.proposeNewCategories(
+                context = context,
+                config = config,
+                photos = candidates,
+                existingMainCategories = existingMains
+            )
+
+            _progress.value = ScanProgress(
+                isScanning = false,
+                phase = "完成",
+                processed = 1,
+                total = 1,
+                lastSummary = outcome.errorMessage ?: "AI 提议了 ${outcome.proposals.size} 个新分类"
+            )
+            outcome
+        }
+    }
+
+    /**
+     * Accepts an AI auto-cluster proposal: creates the new category in Room and archives its matched photos.
+     */
+    suspend fun applyClusterProposal(proposal: CloudClusterProposal): Int = withContext(Dispatchers.IO) {
+        val categoryDao = database.categoryDao()
+        val photoDao = database.photoDao()
+        val existing = categoryDao.getAllOnce()
+        val nextMainOrder = (existing.maxOfOrNull { it.mainOrder } ?: 8) + 1
+        val catName = proposal.categoryName.trim()
+        if (catName.isEmpty()) return@withContext 0
+
+        val existingMain = existing.firstOrNull { it.mainCategory == catName }
+        if (existingMain == null) {
+            categoryDao.upsert(
+                CategoryDefinitionEntity(
+                    id = "ai_cluster_${System.currentTimeMillis()}_${catName.hashCode()}",
+                    mainCategory = catName,
+                    subCategory = catName,
+                    mainOrder = nextMainOrder,
+                    subOrder = 1,
+                    keywordsCsv = proposal.keywords.joinToString(", "),
+                    description = proposal.description,
+                    isUserCustom = true,
+                    isEnabled = true
+                )
+            )
+        }
+
+        var movedCount = 0
+        for (mediaId in proposal.mediaIds) {
+            val photo = photoDao.getById(mediaId) ?: continue
+            val tokens = CjkTokenizer.buildSearchTokens(
+                photo.fileName,
+                photo.sourceAppLabel,
+                catName,
+                catName,
+                photo.ocrText,
+                photo.imageLabels
+            )
+            photoDao.update(
+                photo.copy(
+                    mainCategory = catName,
+                    subCategory = catName,
+                    confidence = 0.92f,
+                    classificationSource = ClassificationSource.CLOUD_SHEET.code,
+                    classificationReason = "AI 聚类新建分类：${proposal.description.ifBlank { catName }}",
+                    ocrSearchTokens = tokens,
+                    reviewStatus = ReviewStatus.CONFIRMED
+                )
+            )
+            movedCount++
+        }
+        movedCount
     }
 
     private fun queryMediaStorePhotos(settings: AppSettings): List<MediaStorePhoto> {

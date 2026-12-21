@@ -1,10 +1,10 @@
 package com.photoorganizer.app.domain.classifier
 
 enum class ClassificationSource(val code: String, val displayLabel: String) {
-    RULE("RULE", "规则"),
-    LOCAL_AI("LOCAL_AI", "端侧AI"),
+    RULE("RULE", "来源规则"),
+    LOCAL_AI("LOCAL_AI", "端侧视觉 · 0 Token"),
     CLOUD_SHEET("CLOUD_SHEET", "云端拼图"),
-    MANUAL("MANUAL", "手动"),
+    MANUAL("MANUAL", "手动归档"),
     UNCLASSIFIED("UNCLASSIFIED", "待确认");
 
     companion object {
@@ -34,8 +34,8 @@ data class ClassificationResult(
 )
 
 /**
- * Combines Layer-1 deterministic rules with Layer-2 offline OCR keywords + ML Kit image labels
- * against the active (potentially user-customized) category rules.
+ * Combines Layer-1 deterministic rules with Layer-2 offline OCR keywords,
+ * user-defined category descriptions, and ML Kit image labels against active category rules.
  */
 object HybridClassifier {
 
@@ -44,6 +44,7 @@ object HybridClassifier {
         rules: List<CategoryRule> = DefaultCategories.DEFAULT_RULES,
         privacyShieldEnabled: Boolean = true
     ): ClassificationResult {
+        val activeRules = CategoryTaxonomyHelper.filterActiveRules(rules)
         val ruleSignal = RuleClassifier.analyze(
             fileName = input.fileName,
             filePath = input.filePath,
@@ -60,7 +61,7 @@ object HybridClassifier {
         var bestMatchedByAi = false
         var bestReasonParts = listOf<String>()
 
-        for (rule in rules) {
+        for (rule in activeRules) {
             var score = 0f
             var matchedByAi = false
             val reasons = mutableListOf<String>()
@@ -68,23 +69,23 @@ object HybridClassifier {
             // 1. Package hint match (Layer 1)
             val pkg = ruleSignal.sourceAppPkg
             if (!pkg.isNullOrBlank() && rule.packageHints.any { it.equals(pkg, ignoreCase = true) }) {
-                // Slightly favor the default subcategory of a package when no OCR refines it
                 val basePkgBoost = if (rule.subCategory == ruleSignal.suggestedSubCategory) 0.56f else 0.48f
                 score += basePkgBoost
-                reasons.add("包名命中(${ruleSignal.sourceAppLabel ?: pkg})")
+                reasons.add("来源识别(${ruleSignal.sourceAppLabel ?: pkg})")
             }
 
-            // 2. OCR & filename keyword matches (Layer 2 / user-editable keywords)
+            // 2. OCR & filename keyword matches (Layer 2 / user-editable keywords + description terms)
             val hitKeywords = mutableListOf<String>()
+            val seenLowerKeywords = HashSet<String>()
+
             for (rawKw in rule.keywords) {
                 val kw = rawKw.trim().lowercase()
-                if (kw.isEmpty()) continue
+                if (kw.isEmpty() || !seenLowerKeywords.add(kw)) continue
                 val inOcr = ocrLower.contains(kw)
                 val inFile = fileLower.contains(kw) || pathLower.contains("/$kw/")
                 if (inOcr || inFile) {
                     hitKeywords.add(rawKw.trim())
                     if (inOcr) matchedByAi = true
-                    // Longer, more specific keywords carry more weight
                     val kwWeight = when {
                         kw.length >= 4 -> 0.34f
                         kw.length == 3 -> 0.28f
@@ -94,13 +95,57 @@ object HybridClassifier {
                     score += if (inOcr) kwWeight else kwWeight * 0.85f
                 }
             }
-            if (hitKeywords.isNotEmpty()) {
-                reasons.add("关键词:${hitKeywords.take(4).joinToString("/")}")
+
+            // 2b. Custom category description & category title tokens
+            val descriptionTokens = buildList {
+                if (rule.description.isNotBlank()) {
+                    addAll(CategoryTaxonomyHelper.extractDescriptionTokens(rule.description))
+                }
+                if (rule.isUserCustom) {
+                    add(rule.mainCategory.trim())
+                    if (rule.subCategory != rule.mainCategory) {
+                        add(rule.subCategory.trim())
+                    }
+                }
+            }
+            val hitDescTokens = mutableListOf<String>()
+            for (rawToken in descriptionTokens) {
+                val token = rawToken.trim().lowercase()
+                if (token.length < 2 || !seenLowerKeywords.add(token)) continue
+                val inOcr = ocrLower.contains(token)
+                val inFile = fileLower.contains(token) || pathLower.contains("/$token/")
+                val inLabel = labelSet.any { it == token || it.contains(token) }
+                if (inOcr || inFile || inLabel) {
+                    hitDescTokens.add(rawToken.trim())
+                    if (inOcr || inLabel) matchedByAi = true
+                    val tokenWeight = when {
+                        rule.isUserCustom && token.length >= 3 -> 0.30f
+                        rule.isUserCustom -> 0.24f
+                        token.length >= 3 -> 0.22f
+                        else -> 0.16f
+                    }
+                    score += tokenWeight
+                }
             }
 
-            // 3. ML Kit image label matches (Layer 2)
+            val allHits = (hitKeywords + hitDescTokens).distinct()
+            if (allHits.isNotEmpty()) {
+                reasons.add("关键词:${allHits.take(4).joinToString("/")}")
+            }
+
+            // 3. ML Kit image label matches (explicit labelHints + bilingual visual hints for custom descriptions)
+            val effectiveLabelHints = if (rule.labelHints.isNotEmpty() || !rule.isUserCustom) {
+                rule.labelHints
+            } else {
+                CategoryTaxonomyHelper.inferVisualLabelHints(
+                    rule.mainCategory,
+                    rule.subCategory,
+                    rule.description,
+                    rule.keywords.joinToString(" ")
+                )
+            }
             val hitLabels = mutableListOf<String>()
-            for (hint in rule.labelHints) {
+            for (hint in effectiveLabelHints) {
                 val h = hint.trim().lowercase()
                 if (h.isEmpty()) continue
                 if (labelSet.any { it == h || it.contains(h) }) {
@@ -109,14 +154,14 @@ object HybridClassifier {
                 }
             }
             if (hitLabels.isNotEmpty()) {
-                // Cap visual label contribution so strong OCR/package rules can override generic labels like "person"
                 val labelBoost = minOf(0.46f, 0.22f + (hitLabels.size - 1) * 0.10f)
-                score += labelBoost
-                reasons.add("视觉标签:${hitLabels.take(3).joinToString("/")}")
+                score += if (rule.isUserCustom) labelBoost * 1.08f else labelBoost
+                reasons.add("视觉识别:${hitLabels.take(3).joinToString("/")}")
             }
 
             // 4. Camera EXIF / Meitu / Photo heuristics
-            if (rule.subCategory == "自拍与生活照") {
+            val isSelfieBucket = rule.subCategory == "自拍与生活照" || rule.subCategory == "自拍与合照"
+            if (isSelfieBucket) {
                 if (ruleSignal.isCameraPhoto && ocrLower.length < 20) {
                     score += 0.24f
                     reasons.add("相机直出低文字")
@@ -128,7 +173,7 @@ object HybridClassifier {
             }
 
             // 5. Screenshot without game package slightly penalizes camera-only selfie category
-            if (ruleSignal.isScreenshot && rule.subCategory == "自拍与生活照") {
+            if (ruleSignal.isScreenshot && isSelfieBucket) {
                 score *= 0.65f
             }
 
@@ -152,27 +197,34 @@ object HybridClassifier {
             finalSource = if (bestMatchedByAi) ClassificationSource.LOCAL_AI else ClassificationSource.RULE
             finalReason = bestReasonParts.joinToString(" · ")
         } else if (ruleSignal.suggestedMainCategory != null && ruleSignal.suggestedSubCategory != null) {
-            finalRule = rules.firstOrNull {
+            finalRule = activeRules.firstOrNull {
                 it.mainCategory == ruleSignal.suggestedMainCategory &&
                     it.subCategory == ruleSignal.suggestedSubCategory
-            } ?: rules.first()
+            } ?: activeRules.firstOrNull {
+                it.mainCategory == ruleSignal.suggestedMainCategory
+            } ?: activeRules.first()
             finalConfidence = ruleSignal.ruleConfidence.coerceIn(0.30f, 0.85f)
             finalSource = ClassificationSource.RULE
             finalReason = ruleSignal.reason.ifBlank { "目录与文件名规则" }
         } else {
-            // Sensible low-confidence fallback so cloud 4x4 batching can refine it if enabled
             finalRule = when {
-                ruleSignal.isXiaohongshuSave -> rules.firstOrNull { it.subCategory == "穿搭美妆与饰品" }
-                ruleSignal.isScreenshot -> rules.firstOrNull { it.subCategory == "故事影评与社区随笔" }
-                else -> rules.firstOrNull { it.subCategory == "自拍与生活照" }
-            } ?: rules.first()
+                ruleSignal.isXiaohongshuSave -> activeRules.firstOrNull {
+                    it.subCategory == "穿搭美妆与饰品" || it.mainCategory.contains("截图")
+                }
+                ruleSignal.isScreenshot -> activeRules.firstOrNull {
+                    it.subCategory == "故事影评与社区随笔" || it.mainCategory.contains("截图")
+                }
+                else -> activeRules.firstOrNull {
+                    it.subCategory == "自拍与生活照" || it.subCategory == "自拍与合照"
+                }
+            } ?: activeRules.first()
             finalConfidence = 0.28f
             finalSource = if (input.ocrText.isNotBlank() || input.imageLabels.isNotEmpty()) {
                 ClassificationSource.LOCAL_AI
             } else {
                 ClassificationSource.RULE
             }
-            finalReason = listOf(ruleSignal.reason, "待进一步确认(低置信度)")
+            finalReason = listOf(ruleSignal.reason, "待确认归类（低置信度）")
                 .filter { it.isNotBlank() }
                 .joinToString(" · ")
         }
@@ -198,7 +250,6 @@ object HybridClassifier {
     }
 
     private fun normalizeScore(raw: Float): Float {
-        // Smoothly map raw accumulated score into [0.35, 0.98]
         val mapped = when {
             raw >= 1.10f -> 0.96f
             raw >= 0.85f -> 0.90f + (raw - 0.85f) * 0.24f

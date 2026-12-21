@@ -6,16 +6,23 @@ import androidx.lifecycle.viewModelScope
 import com.photoorganizer.app.PhotoOrganizerApp
 import com.photoorganizer.app.data.db.CategoryDefinitionEntity
 import com.photoorganizer.app.data.db.PhotoEntity
+import com.photoorganizer.app.data.db.ReviewStatus
 import com.photoorganizer.app.data.db.SyncBatchSummary
 import com.photoorganizer.app.data.prefs.AppSettings
+import com.photoorganizer.app.domain.classifier.CategoryPresetPack
+import com.photoorganizer.app.domain.classifier.CategoryTaxonomyHelper
 import com.photoorganizer.app.domain.classifier.CjkTokenizer
-import com.photoorganizer.app.domain.classifier.DefaultCategories
+import com.photoorganizer.app.domain.cloud.CloudClusterProposal
 import com.photoorganizer.app.domain.cloud.CloudConfig
+import com.photoorganizer.app.domain.cloud.CloudConnectionTestResult
+import com.photoorganizer.app.domain.cloud.CloudStrategyMode
 import com.photoorganizer.app.domain.dedup.DuplicateGroup
 import com.photoorganizer.app.domain.dedup.PhotoSimilarityItem
 import com.photoorganizer.app.domain.dedup.SimilarityGrouper
 import com.photoorganizer.app.domain.scanner.IncrementalScanWorker
 import com.photoorganizer.app.domain.scanner.ScanProgress
+import com.photoorganizer.app.domain.triage.TriageEngine
+import com.photoorganizer.app.ui.theme.AppThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,13 +41,20 @@ data class MainCategoryCardModel(
     val mainCategory: String,
     val totalCount: Int,
     val pendingSyncCount: Int,
-    val previewPhotos: List<PhotoEntity>
+    val previewPhotos: List<PhotoEntity>,
+    val isEnabled: Boolean = true
 )
 
 data class DuplicateSummaryState(
     val exactGroups: List<DuplicateGroup> = emptyList(),
     val similarGroups: List<DuplicateGroup> = emptyList()
 )
+
+sealed interface ConnectionTestUiState {
+    data object Idle : ConnectionTestUiState
+    data object Testing : ConnectionTestUiState
+    data class Completed(val result: CloudConnectionTestResult) : ConnectionTestUiState
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -98,33 +112,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             initialValue = 0
         )
 
-    val mainCategoryCards: StateFlow<List<MainCategoryCardModel>> = combine(
+    /** Pending Triage Inbox items awaiting one-tap confirm or reassign. */
+    val pendingInboxPhotos: StateFlow<List<PhotoEntity>> = allPhotos
+        .map { photos -> TriageEngine.pendingQueue(photos) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    /** All categories with counts (including empty ones, for management screens). */
+    val allMainCategoryCards: StateFlow<List<MainCategoryCardModel>> = combine(
         categories,
         allPhotos
     ) { defs, photos ->
-        val orderedMains = defs
+        val grouped = photos.groupBy { it.mainCategory }
+        val enabledByMain = defs.groupBy { it.mainCategory }.mapValues { entry ->
+            entry.value.any { it.isEnabled }
+        }
+        val definedMains = defs
             .sortedBy { it.mainOrder }
             .map { it.mainCategory }
             .distinct()
-            .ifEmpty { DefaultCategories.MAIN_CATEGORIES }
+        val extraMainsFromPhotos = grouped.keys.filter { it !in definedMains }
+        val orderedMains = definedMains + extraMainsFromPhotos
 
-        val grouped = photos.groupBy { it.mainCategory }
         orderedMains.map { main ->
             val list = grouped[main].orEmpty()
             MainCategoryCardModel(
                 mainCategory = main,
                 totalCount = list.size,
                 pendingSyncCount = list.count { it.syncStatus == "VIRTUAL" },
-                previewPhotos = list.take(4)
+                previewPhotos = list.take(4),
+                isEnabled = enabledByMain[main] ?: true
             )
         }
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = DefaultCategories.MAIN_CATEGORIES.map {
-            MainCategoryCardModel(it, 0, 0, emptyList())
-        }
+        initialValue = emptyList()
     )
+
+    /** Dynamic live non-empty albums shown on Homepage (0-photo categories auto-hidden). */
+    val visibleAlbumCards: StateFlow<List<MainCategoryCardModel>> = allMainCategoryCards
+        .map { all ->
+            CategoryTaxonomyHelper.partitionByNonEmpty(
+                items = all,
+                nameOf = { it.mainCategory },
+                countOf = { it.totalCount }
+            ).visibleNonEmpty
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    /** Empty categories automatically hidden from the homepage list. */
+    val hiddenEmptyCategoryNames: StateFlow<List<String>> = allMainCategoryCards
+        .map { all ->
+            CategoryTaxonomyHelper.partitionByNonEmpty(
+                items = all,
+                nameOf = { it.mainCategory },
+                countOf = { it.totalCount }
+            ).hiddenEmptyNames
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
 
     private val _selectedMainCategory = MutableStateFlow<String?>(null)
     val selectedMainCategory: StateFlow<String?> = _selectedMainCategory.asStateFlow()
@@ -137,9 +195,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedSubCategory,
         allPhotos
     ) { main, sub, photos ->
-        val targetMain = main ?: DefaultCategories.MAIN_CATEGORIES.first()
-        photos.filter { photo ->
-            photo.mainCategory == targetMain && (sub == null || photo.subCategory == sub)
+        if (main == null) emptyList()
+        else photos.filter { photo ->
+            photo.mainCategory == main && (sub == null || photo.subCategory == sub)
         }
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
@@ -204,6 +262,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             initialValue = DuplicateSummaryState()
         )
 
+    // AI Engine test connection state
+    private val _connectionTestState = MutableStateFlow<ConnectionTestUiState>(ConnectionTestUiState.Idle)
+    val connectionTestState: StateFlow<ConnectionTestUiState> = _connectionTestState.asStateFlow()
+
+    // AI Auto-Clustering proposals state
+    private val _aiClusterProposals = MutableStateFlow<List<CloudClusterProposal>>(emptyList())
+    val aiClusterProposals: StateFlow<List<CloudClusterProposal>> = _aiClusterProposals.asStateFlow()
+
+    private val _isClusteringProposals = MutableStateFlow(false)
+    val isClusteringProposals: StateFlow<Boolean> = _isClusteringProposals.asStateFlow()
+
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
@@ -228,6 +297,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _searchQuery.value = query
     }
 
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch { settingsRepo.setThemeMode(mode) }
+    }
+
+    // --- Triage Inbox actions ---
+
+    fun confirmPendingPhoto(mediaId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            photoDao.updateReviewStatus(mediaId, ReviewStatus.CONFIRMED)
+        }
+    }
+
+    fun confirmAllPendingPhotos() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = photoDao.confirmAllPending()
+            if (count > 0) {
+                _snackbarMessage.value = "已一键采纳 $count 张待整理照片"
+            }
+        }
+    }
+
+    // --- Scanning & Cloud actions ---
+
     fun startScan(forceReanalyze: Boolean = false) {
         viewModelScope.launch {
             val result = app.scanManager.scanPhotos(forceReanalyze = forceReanalyze)
@@ -240,7 +332,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun reclassifyLocally() {
         viewModelScope.launch {
             val count = app.scanManager.reclassifyAllLocally()
-            _snackbarMessage.value = "已按最新关键词完成本地重分类（更新 $count 张）"
+            _snackbarMessage.value = "已按最新分类规则完成本地重匹配（更新 $count 张）"
         }
     }
 
@@ -250,6 +342,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _snackbarMessage.value = summary
         }
     }
+
+    fun resetConnectionTestState() {
+        _connectionTestState.value = ConnectionTestUiState.Idle
+    }
+
+    fun testAndEnableCloudConfig(draftConfig: CloudConfig) {
+        viewModelScope.launch {
+            _connectionTestState.value = ConnectionTestUiState.Testing
+            val testResult = app.cloudVisionClient.testConnection(draftConfig)
+            _connectionTestState.value = ConnectionTestUiState.Completed(testResult)
+            if (testResult.success) {
+                val enabledStrategy = if (draftConfig.strategyMode == CloudStrategyMode.OFFLINE_ONLY) {
+                    CloudStrategyMode.CONTACT_SHEET_FALLBACK
+                } else {
+                    draftConfig.strategyMode
+                }
+                val savedConfig = draftConfig.copy(
+                    enabled = true,
+                    strategyMode = enabledStrategy,
+                    baseUrl = draftConfig.baseUrl.trim(),
+                    apiKey = draftConfig.apiKey.trim(),
+                    model = draftConfig.model.trim()
+                )
+                settingsRepo.updateCloudConfig(savedConfig)
+                _snackbarMessage.value = "AI 视觉引擎已启用（${savedConfig.activeProviderShortName} · ${enabledStrategy.title}）"
+            }
+        }
+    }
+
+    fun runAutoClusterProposals() {
+        viewModelScope.launch {
+            if (_isClusteringProposals.value) return@launch
+            _isClusteringProposals.value = true
+            try {
+                val outcome = app.scanManager.proposeNewCategoriesWithCloud()
+                _aiClusterProposals.value = outcome.proposals
+                if (outcome.proposals.isEmpty()) {
+                    _snackbarMessage.value = outcome.errorMessage ?: "暂未生成新的聚类建议"
+                } else {
+                    val skippedNote = if (outcome.skippedPrivateCount > 0) {
+                        "（隐私盾已拦截 ${outcome.skippedPrivateCount} 张敏感图）"
+                    } else ""
+                    _snackbarMessage.value = "AI 已基于 ${outcome.analyzedCount} 张照片提议 ${outcome.proposals.size} 个新分类$skippedNote"
+                }
+            } finally {
+                _isClusteringProposals.value = false
+            }
+        }
+    }
+
+    fun acceptClusterProposal(proposal: CloudClusterProposal) {
+        viewModelScope.launch {
+            val moved = app.scanManager.applyClusterProposal(proposal)
+            _aiClusterProposals.value = _aiClusterProposals.value.filterNot { it.proposalId == proposal.proposalId }
+            _snackbarMessage.value = "已新建分类「${proposal.categoryName}」并归档 $moved 张照片"
+        }
+    }
+
+    fun dismissClusterProposal(proposalId: String) {
+        _aiClusterProposals.value = _aiClusterProposals.value.filterNot { it.proposalId == proposalId }
+    }
+
+    // --- Sync & Cleanup actions ---
 
     fun syncToSystemAlbums(mainCategoryFilter: String? = null) {
         viewModelScope.launch {
@@ -276,7 +431,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 photo.imageLabels
             )
             photoDao.updateManualCategory(photo.mediaId, newMain, newSub, tokens)
-            _snackbarMessage.value = "已修改分类为「$newMain / $newSub」"
+            _snackbarMessage.value = "已归入「$newMain」"
         }
     }
 
@@ -297,20 +452,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateCategoryRule(entity: CategoryDefinitionEntity, newSubName: String, newKeywordsCsv: String) {
+    // --- Category & Preset Pack management ---
+
+    fun createCustomCategory(
+        name: String,
+        descriptionAndKeywords: String,
+        rematchImmediately: Boolean
+    ) {
+        viewModelScope.launch {
+            val cleanName = name.trim()
+            if (cleanName.isEmpty()) return@launch
+            val descClean = descriptionAndKeywords.trim()
+            val keywords = CategoryTaxonomyHelper.extractDescriptionTokens(descClean)
+                .ifEmpty { listOf(cleanName) }
+
+            val existing = categoryDao.getAllOnce()
+            val nextMainOrder = (existing.maxOfOrNull { it.mainOrder } ?: 8) + 1
+            val entity = CategoryDefinitionEntity(
+                id = "custom_${System.currentTimeMillis()}",
+                mainCategory = cleanName,
+                subCategory = cleanName,
+                mainOrder = nextMainOrder,
+                subOrder = 1,
+                keywordsCsv = keywords.joinToString(", "),
+                description = descClean,
+                isUserCustom = true,
+                isEnabled = true
+            )
+            categoryDao.upsert(entity)
+            if (rematchImmediately) {
+                val updated = app.scanManager.reclassifyAllLocally()
+                _snackbarMessage.value = "已创建「$cleanName」并重新匹配 $updated 张照片"
+            } else {
+                _snackbarMessage.value = "已创建自定义分类「$cleanName」"
+            }
+        }
+    }
+
+    fun updateCategoryRule(
+        entity: CategoryDefinitionEntity,
+        newSubName: String,
+        newKeywordsCsv: String,
+        newDescription: String = entity.description
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             val trimmedSub = newSubName.trim().ifEmpty { entity.subCategory }
             categoryDao.upsert(
                 entity.copy(
                     subCategory = trimmedSub,
-                    keywordsCsv = newKeywordsCsv.trim()
+                    keywordsCsv = newKeywordsCsv.trim(),
+                    description = newDescription.trim()
                 )
             )
-            _snackbarMessage.value = "已保存「$trimmedSub」规则，点击下方按钮可立即本地重分类"
+            _snackbarMessage.value = "已保存「$trimmedSub」规则"
         }
     }
 
-    fun addSubCategory(mainCategory: String, subCategory: String, keywordsCsv: String) {
+    fun renameMainCategory(oldMain: String, newMain: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cleanNew = newMain.trim()
+            if (cleanNew.isEmpty() || cleanNew == oldMain) return@launch
+            categoryDao.renameMainCategory(oldMain, cleanNew)
+            photoDao.renameMainCategory(oldMain, cleanNew)
+            if (_selectedMainCategory.value == oldMain) {
+                _selectedMainCategory.value = cleanNew
+            }
+            _snackbarMessage.value = "已重命名为「$cleanNew」"
+        }
+    }
+
+    fun addSubCategory(mainCategory: String, subCategory: String, keywordsCsv: String, description: String = "") {
         viewModelScope.launch(Dispatchers.IO) {
             val existing = categoryDao.getAllOnce()
             val sameMain = existing.filter { it.mainCategory == mainCategory }
@@ -325,19 +536,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     mainOrder = mainOrder,
                     subOrder = subOrder,
                     keywordsCsv = keywordsCsv.trim(),
-                    isUserCustom = true
+                    description = description.trim(),
+                    isUserCustom = true,
+                    isEnabled = true
                 )
             )
-            _snackbarMessage.value = "已新增子类「${subCategory.trim()}」"
+            _snackbarMessage.value = "已新增子分类「${subCategory.trim()}」"
         }
     }
 
-    fun deleteCustomCategory(entity: CategoryDefinitionEntity) {
+    fun toggleCategoryEnabled(entity: CategoryDefinitionEntity, enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            categoryDao.deleteById(entity.id)
-            _snackbarMessage.value = "已删除自定义子类「${entity.subCategory}」"
+            categoryDao.setEnabled(entity.id, enabled)
         }
     }
+
+    fun toggleMainCategoryEnabled(mainCategory: String, enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            categoryDao.setMainCategoryEnabled(mainCategory, enabled)
+        }
+    }
+
+    fun deleteCategory(entity: CategoryDefinitionEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            categoryDao.deleteById(entity.id)
+            _snackbarMessage.value = "已删除分类「${entity.subCategory}」"
+        }
+    }
+
+    fun deleteMainCategory(mainCategory: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            categoryDao.deleteByMainCategory(mainCategory)
+            if (_selectedMainCategory.value == mainCategory) {
+                _selectedMainCategory.value = null
+            }
+            _snackbarMessage.value = "已删除分类「$mainCategory」"
+        }
+    }
+
+    fun applyPresetPack(pack: CategoryPresetPack, rematchImmediately: Boolean = true) {
+        viewModelScope.launch {
+            categoryDao.deleteBuiltInCategories()
+            categoryDao.upsertAll(pack.rules().map { CategoryDefinitionEntity.fromRule(it) })
+            settingsRepo.setActivePresetPack(pack.id)
+            if (rematchImmediately && totalPhotoCount.value > 0) {
+                val updated = app.scanManager.reclassifyAllLocally()
+                _snackbarMessage.value = "已切换为「${pack.displayName}」并重匹配 $updated 张照片"
+            } else {
+                _snackbarMessage.value = "已切换为「${pack.displayName}」（已保留自定义分类）"
+            }
+        }
+    }
+
+    // --- App Settings ---
 
     fun setScanRoot(root: String, enabled: Boolean) {
         viewModelScope.launch { settingsRepo.setScanRoot(root, enabled) }
@@ -367,6 +618,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateCloudConfig(config: CloudConfig) {
-        viewModelScope.launch { settingsRepo.updateCloudConfig(config) }
+        viewModelScope.launch {
+            settingsRepo.updateCloudConfig(config)
+            _snackbarMessage.value = "AI 视觉引擎配置已保存"
+        }
     }
 }

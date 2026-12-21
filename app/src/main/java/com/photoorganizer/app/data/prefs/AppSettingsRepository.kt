@@ -9,8 +9,11 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.photoorganizer.app.domain.classifier.CategoryPresetPack
 import com.photoorganizer.app.domain.cloud.CloudConfig
 import com.photoorganizer.app.domain.cloud.CloudProviderPreset
+import com.photoorganizer.app.domain.cloud.CloudStrategyMode
+import com.photoorganizer.app.ui.theme.AppThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -18,6 +21,8 @@ import kotlinx.coroutines.flow.map
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "photo_organizer_settings")
 
 data class AppSettings(
+    val themeMode: AppThemeMode = AppThemeMode.WARM_EDITORIAL,
+    val activePresetPackId: String = CategoryPresetPack.FULL_DEFAULT.id,
     val scanDcim: Boolean = true,
     val scanPictures: Boolean = true,
     val scanMiShare: Boolean = true,
@@ -40,6 +45,9 @@ data class AppSettings(
 class AppSettingsRepository(private val context: Context) {
 
     private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val PRESET_PACK_ID = stringPreferencesKey("preset_pack_id")
+
         val SCAN_DCIM = booleanPreferencesKey("scan_dcim")
         val SCAN_PICTURES = booleanPreferencesKey("scan_pictures")
         val SCAN_MISHARE = booleanPreferencesKey("scan_mishare")
@@ -49,6 +57,7 @@ class AppSettingsRepository(private val context: Context) {
         val AUTO_BG_SCAN = booleanPreferencesKey("auto_bg_scan")
 
         val CLOUD_ENABLED = booleanPreferencesKey("cloud_enabled")
+        val CLOUD_STRATEGY_MODE = stringPreferencesKey("cloud_strategy_mode")
         val CLOUD_PRESET = stringPreferencesKey("cloud_preset")
         val CLOUD_BASE_URL = stringPreferencesKey("cloud_base_url")
         val CLOUD_API_KEY = stringPreferencesKey("cloud_api_key")
@@ -59,7 +68,13 @@ class AppSettingsRepository(private val context: Context) {
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val presetId = prefs[Keys.CLOUD_PRESET] ?: CloudProviderPreset.DASHSCOPE.id
         val preset = CloudProviderPreset.fromId(presetId)
+        val storedEnabled = prefs[Keys.CLOUD_ENABLED] ?: false
+        val strategyMode = prefs[Keys.CLOUD_STRATEGY_MODE]?.let { CloudStrategyMode.fromId(it) }
+            ?: if (storedEnabled) CloudStrategyMode.CONTACT_SHEET_FALLBACK else CloudStrategyMode.OFFLINE_ONLY
+
         AppSettings(
+            themeMode = AppThemeMode.fromId(prefs[Keys.THEME_MODE]),
+            activePresetPackId = prefs[Keys.PRESET_PACK_ID] ?: CategoryPresetPack.FULL_DEFAULT.id,
             scanDcim = prefs[Keys.SCAN_DCIM] ?: true,
             scanPictures = prefs[Keys.SCAN_PICTURES] ?: true,
             scanMiShare = prefs[Keys.SCAN_MISHARE] ?: true,
@@ -68,7 +83,8 @@ class AppSettingsRepository(private val context: Context) {
             privacyShieldEnabled = prefs[Keys.PRIVACY_SHIELD] ?: true,
             autoBackgroundScanEnabled = prefs[Keys.AUTO_BG_SCAN] ?: true,
             cloudConfig = CloudConfig(
-                enabled = prefs[Keys.CLOUD_ENABLED] ?: false,
+                enabled = strategyMode != CloudStrategyMode.OFFLINE_ONLY,
+                strategyMode = strategyMode,
                 presetId = presetId,
                 baseUrl = prefs[Keys.CLOUD_BASE_URL] ?: preset.defaultBaseUrl,
                 apiKey = prefs[Keys.CLOUD_API_KEY] ?: "",
@@ -79,6 +95,14 @@ class AppSettingsRepository(private val context: Context) {
     }
 
     suspend fun getSettingsOnce(): AppSettings = settingsFlow.first()
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.settingsDataStore.edit { it[Keys.THEME_MODE] = mode.id }
+    }
+
+    suspend fun setActivePresetPack(packId: String) {
+        context.settingsDataStore.edit { it[Keys.PRESET_PACK_ID] = packId }
+    }
 
     suspend fun setScanRoot(root: String, enabled: Boolean) {
         context.settingsDataStore.edit { prefs ->
@@ -120,7 +144,9 @@ class AppSettingsRepository(private val context: Context) {
 
     suspend fun updateCloudConfig(config: CloudConfig) {
         context.settingsDataStore.edit { prefs ->
-            prefs[Keys.CLOUD_ENABLED] = config.enabled
+            val effectiveEnabled = config.strategyMode != CloudStrategyMode.OFFLINE_ONLY
+            prefs[Keys.CLOUD_ENABLED] = effectiveEnabled
+            prefs[Keys.CLOUD_STRATEGY_MODE] = config.strategyMode.id
             prefs[Keys.CLOUD_PRESET] = config.presetId
             prefs[Keys.CLOUD_BASE_URL] = config.baseUrl
             prefs[Keys.CLOUD_API_KEY] = config.apiKey

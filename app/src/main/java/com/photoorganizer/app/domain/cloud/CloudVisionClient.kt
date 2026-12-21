@@ -25,6 +25,13 @@ data class CloudBatchOutcome(
     val errorMessage: String? = null
 )
 
+data class CloudClusterOutcome(
+    val proposals: List<CloudClusterProposal>,
+    val skippedPrivateCount: Int,
+    val analyzedCount: Int,
+    val errorMessage: String? = null
+)
+
 /**
  * Optional Layer-3 OpenAI-compatible Vision Chat Completions client.
  * Strictly filters out any photo flagged with isPrivateLocalOnly = true before creating a contact sheet.
@@ -38,14 +45,73 @@ class CloudVisionClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
+    /**
+     * Performs a lightweight real HTTP connectivity & auth check against the configured endpoint.
+     */
+    suspend fun testConnection(config: CloudConfig): CloudConnectionTestResult = withContext(Dispatchers.IO) {
+        if (config.baseUrl.isBlank()) {
+            return@withContext CloudConnectionTestResult(false, null, "请填写有效的 Base URL")
+        }
+        if (config.apiKey.isBlank()) {
+            return@withContext CloudConnectionTestResult(false, null, "请先填写 API Key")
+        }
+        if (config.model.isBlank()) {
+            return@withContext CloudConnectionTestResult(false, null, "请填写视觉模型名称")
+        }
+
+        val payload = buildJsonObject {
+            put("model", config.model.trim())
+            put("max_tokens", 5)
+            put("temperature", 0.0)
+            put("messages", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("content", "Hi")
+                })
+            })
+        }.toString()
+
+        val endpoint = config.baseUrl.trim().trimEnd('/') + "/chat/completions"
+        val request = runCatching {
+            Request.Builder()
+                .url(endpoint)
+                .addHeader("Authorization", "Bearer ${config.apiKey.trim()}")
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+        }.getOrElse { err ->
+            return@withContext CloudContactSheetParser.parseConnectionTestResponse(
+                httpCode = null,
+                responseBody = null,
+                exceptionMessage = "URL 格式不正确：${err.message}"
+            )
+        }
+
+        runCatching {
+            httpClient.newCall(request).execute().use { resp ->
+                val body = resp.body?.string()
+                CloudContactSheetParser.parseConnectionTestResponse(
+                    httpCode = resp.code,
+                    responseBody = body
+                )
+            }
+        }.getOrElse { err ->
+            CloudContactSheetParser.parseConnectionTestResponse(
+                httpCode = null,
+                responseBody = null,
+                exceptionMessage = err.message ?: err.javaClass.simpleName
+            )
+        }
+    }
+
     suspend fun classifyBatch(
         context: Context,
         config: CloudConfig,
         photos: List<PhotoEntity>,
         activeRules: List<CategoryRule>
     ): CloudBatchOutcome = withContext(Dispatchers.IO) {
-        if (!config.isReady) {
-            return@withContext CloudBatchOutcome(emptyMap(), 0, "请先在设置中启用云端兜底并填写 API Key")
+        if (!config.isConfigured) {
+            return@withContext CloudBatchOutcome(emptyMap(), 0, "请先配置 AI 视觉引擎 API Key")
         }
 
         // Privacy Shield hard guard: never send private local-only images to cloud
@@ -65,7 +131,7 @@ class CloudVisionClient(
         }
 
         val sheet = ContactSheetBuilder.build(context, slotItems)
-            ?: return@withContext CloudBatchOutcome(emptyMap(), privateCount, "生成 4x4 拼图失败")
+            ?: return@withContext CloudBatchOutcome(emptyMap(), privateCount, "生成 4×4 拼图失败")
 
         val systemPrompt = CloudContactSheetParser.buildSystemPrompt(activeRules)
         val userHint = buildString {
@@ -73,9 +139,87 @@ class CloudVisionClient(
             append("请结合画面内容和文字，严格按 JSON 返回每个编号的分类结果。")
         }
 
+        executeVisionRequest(config, systemPrompt, userHint, sheet.jpegBase64).fold(
+            onSuccess = { content ->
+                val parsedSlots = CloudContactSheetParser.parse(content, activeRules, maxSlots = slotItems.size)
+                val slotToMedia = slotItems.associate { it.slotNumber to it.mediaId }
+                val mapped = parsedSlots.mapNotNull { res ->
+                    val mediaId = slotToMedia[res.slotNumber] ?: return@mapNotNull null
+                    mediaId to res
+                }.toMap()
+                CloudBatchOutcome(mapped, privateCount, null)
+            },
+            onFailure = { err ->
+                CloudBatchOutcome(emptyMap(), privateCount, err.message ?: "云端请求失败")
+            }
+        )
+    }
+
+    /**
+     * Packs up to 16 non-private uncategorized/pending photos into a 4x4 contact sheet and
+     * asks the vision LLM to propose 1-3 concise new Chinese categories with assignments.
+     */
+    suspend fun proposeNewCategories(
+        context: Context,
+        config: CloudConfig,
+        photos: List<PhotoEntity>,
+        existingMainCategories: List<String>
+    ): CloudClusterOutcome = withContext(Dispatchers.IO) {
+        if (!config.isConfigured) {
+            return@withContext CloudClusterOutcome(emptyList(), 0, 0, "请先在 AI 引擎中配置 API Key")
+        }
+
+        val privateCount = photos.count { it.isPrivateLocalOnly }
+        val eligible = photos.filter { !it.isPrivateLocalOnly }.take(ContactSheetBuilder.MAX_BATCH_SIZE)
+        if (eligible.isEmpty()) {
+            return@withContext CloudClusterOutcome(emptyList(), privateCount, 0, "当前没有可参与聚类的非隐私待整理照片")
+        }
+
+        val slotItems = eligible.mapIndexed { idx, photo ->
+            ContactSheetBuilder.ContactSheetItem(
+                slotNumber = idx + 1,
+                mediaId = photo.mediaId,
+                filePath = photo.filePath,
+                contentUri = photo.contentUri
+            )
+        }
+
+        val sheet = ContactSheetBuilder.build(context, slotItems)
+            ?: return@withContext CloudClusterOutcome(emptyList(), privateCount, 0, "生成 4×4 聚类拼图失败")
+
+        val systemPrompt = CloudContactSheetParser.buildAutoClusterSystemPrompt(existingMainCategories)
+        val userHint = "这张 4x4 拼图共有 ${slotItems.size} 张待整理照片（#01 到 #%02d），请为其中主题相近的照片提议 1~3 个中文新分类并列出对应编号。".format(slotItems.size)
+
+        executeVisionRequest(config, systemPrompt, userHint, sheet.jpegBase64).fold(
+            onSuccess = { content ->
+                val rawProposals = CloudContactSheetParser.parseClusterProposals(content, maxSlots = slotItems.size)
+                val slotToMedia = slotItems.associate { it.slotNumber to it.mediaId }
+                val hydrated = rawProposals.mapNotNull { p ->
+                    val ids = p.slotNumbers.mapNotNull { slotToMedia[it] }.distinct()
+                    if (ids.isEmpty()) null else p.copy(mediaIds = ids)
+                }
+                CloudClusterOutcome(
+                    proposals = hydrated,
+                    skippedPrivateCount = privateCount,
+                    analyzedCount = slotItems.size,
+                    errorMessage = if (hydrated.isEmpty()) "AI 未发现明显的新分类聚类，可尝试继续使用现有分类" else null
+                )
+            },
+            onFailure = { err ->
+                CloudClusterOutcome(emptyList(), privateCount, slotItems.size, err.message ?: "AI 聚类请求失败")
+            }
+        )
+    }
+
+    private fun executeVisionRequest(
+        config: CloudConfig,
+        systemPrompt: String,
+        userHint: String,
+        jpegBase64: String
+    ): Result<String> {
         val requestPayload = buildJsonObject {
-            put("model", config.model)
-            put("temperature", 0.1)
+            put("model", config.model.trim())
+            put("temperature", 0.15)
             put("messages", buildJsonArray {
                 add(buildJsonObject {
                     put("role", "system")
@@ -91,7 +235,7 @@ class CloudVisionClient(
                         add(buildJsonObject {
                             put("type", "image_url")
                             put("image_url", buildJsonObject {
-                                put("url", "data:image/jpeg;base64,${sheet.jpegBase64}")
+                                put("url", "data:image/jpeg;base64,$jpegBase64")
                             })
                         })
                     })
@@ -99,7 +243,7 @@ class CloudVisionClient(
             })
         }.toString()
 
-        val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
+        val endpoint = config.baseUrl.trim().trimEnd('/') + "/chat/completions"
         val request = Request.Builder()
             .url(endpoint)
             .addHeader("Authorization", "Bearer ${config.apiKey.trim()}")
@@ -107,35 +251,21 @@ class CloudVisionClient(
             .post(requestPayload.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
-        val responseResult = runCatching {
+        return runCatching {
             httpClient.newCall(request).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    error("云端接口返回 HTTP ${resp.code}: ${body.take(200)}")
+                    val parsedErr = CloudContactSheetParser.parseConnectionTestResponse(resp.code, body)
+                    error(parsedErr.message)
                 }
                 val root = json.parseToJsonElement(body).jsonObject
-                val content = root["choices"]
+                root["choices"]
                     ?.jsonArray?.firstOrNull()
                     ?.jsonObject?.get("message")
                     ?.jsonObject?.get("content")
                     ?.jsonPrimitive?.contentOrNull
                     .orEmpty()
-                CloudContactSheetParser.parse(content, activeRules, maxSlots = slotItems.size)
             }
         }
-
-        responseResult.fold(
-            onSuccess = { parsedSlots ->
-                val slotToMedia = slotItems.associate { it.slotNumber to it.mediaId }
-                val mapped = parsedSlots.mapNotNull { res ->
-                    val mediaId = slotToMedia[res.slotNumber] ?: return@mapNotNull null
-                    mediaId to res
-                }.toMap()
-                CloudBatchOutcome(mapped, privateCount, null)
-            },
-            onFailure = { err ->
-                CloudBatchOutcome(emptyMap(), privateCount, err.message ?: "云端请求失败")
-            }
-        )
     }
 }

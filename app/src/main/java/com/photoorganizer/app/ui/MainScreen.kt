@@ -1,26 +1,40 @@
 package com.photoorganizer.app.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,21 +43,32 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.photoorganizer.app.data.db.PhotoEntity
+import com.photoorganizer.app.ui.components.AiEngineBottomSheet
+import com.photoorganizer.app.ui.components.CreateCategoryBottomSheet
+import com.photoorganizer.app.ui.components.ManageCategoriesBottomSheet
 import com.photoorganizer.app.ui.components.PhotoViewerDialog
+import com.photoorganizer.app.ui.components.QuickCategoryPickerBottomSheet
 import com.photoorganizer.app.ui.screens.AlbumsScreen
 import com.photoorganizer.app.ui.screens.CleanupScreen
 import com.photoorganizer.app.ui.screens.SearchScreen
 import com.photoorganizer.app.ui.screens.SettingsScreen
+import com.photoorganizer.app.ui.theme.EditorialTheme
 
 enum class MainTab(val label: String, val icon: ImageVector) {
-    ALBUMS("相册分类", Icons.Default.PhotoLibrary),
-    SEARCH("以文搜图", Icons.Default.Search),
-    CLEANUP("重复清理", Icons.Default.CleaningServices),
-    SETTINGS("设置", Icons.Default.Settings)
+    ALBUMS("相册", Icons.Outlined.PhotoLibrary),
+    SEARCH("搜图", Icons.Outlined.Search),
+    CLEANUP("清理", Icons.Outlined.CleaningServices),
+    SETTINGS("设置", Icons.Outlined.Settings)
 }
 
 @Composable
@@ -54,15 +79,19 @@ fun MainScreen(
     onRequestMediaReadPermission: () -> Unit,
     onOpenAllFilesAccessSettings: () -> Unit
 ) {
+    val colors = EditorialTheme.colors
     val snackbarHostState = remember { SnackbarHostState() }
 
     val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val allPhotos by viewModel.allPhotos.collectAsStateWithLifecycle()
+    val pendingInboxPhotos by viewModel.pendingInboxPhotos.collectAsStateWithLifecycle()
     val totalCount by viewModel.totalPhotoCount.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
-    val cards by viewModel.mainCategoryCards.collectAsStateWithLifecycle()
+    val visibleAlbumCards by viewModel.visibleAlbumCards.collectAsStateWithLifecycle()
+    val allAlbumCards by viewModel.allMainCategoryCards.collectAsStateWithLifecycle()
+    val hiddenEmptyNames by viewModel.hiddenEmptyCategoryNames.collectAsStateWithLifecycle()
     val selectedMain by viewModel.selectedMainCategory.collectAsStateWithLifecycle()
     val selectedSub by viewModel.selectedSubCategory.collectAsStateWithLifecycle()
     val selectedPhotos by viewModel.selectedCategoryPhotos.collectAsStateWithLifecycle()
@@ -71,11 +100,21 @@ fun MainScreen(
     val duplicatesState by viewModel.duplicatesState.collectAsStateWithLifecycle()
     val syncBatches by viewModel.syncBatches.collectAsStateWithLifecycle()
     val cloudCandidateCount by viewModel.cloudCandidateCount.collectAsStateWithLifecycle()
+    val connectionTestState by viewModel.connectionTestState.collectAsStateWithLifecycle()
+    val aiClusterProposals by viewModel.aiClusterProposals.collectAsStateWithLifecycle()
+    val isClusteringProposals by viewModel.isClusteringProposals.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(MainTab.ALBUMS) }
     var viewingPhotoId by remember { mutableStateOf<Long?>(null) }
     var showAllFilesRationale by remember { mutableStateOf(false) }
+
+    // Shared modal bottom sheets
+    var showAiEngineSheet by remember { mutableStateOf(false) }
+    var aiEngineHintBanner by remember { mutableStateOf<String?>(null) }
+    var showCreateCategorySheet by remember { mutableStateOf(false) }
+    var showManageCategoriesSheet by remember { mutableStateOf(false) }
+    var reassigningPhoto by remember { mutableStateOf<PhotoEntity?>(null) }
 
     val viewingPhoto = remember(viewingPhotoId, allPhotos) {
         viewingPhotoId?.let { id -> allPhotos.firstOrNull { it.mediaId == id } }
@@ -100,113 +139,192 @@ fun MainScreen(
         if (hasAllFilesAccess) action() else showAllFilesRationale = true
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    fun openAiEngine(hint: String? = null) {
+        aiEngineHintBanner = hint
+        viewModel.resetConnectionTestState()
+        showAiEngineSheet = true
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+    ) {
         val isTablet = maxWidth >= 600.dp
 
         Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                if (!isTablet) {
-                    NavigationBar {
-                        MainTab.entries.forEach { tab ->
-                            NavigationBarItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) }
-                            )
-                        }
-                    }
-                }
+            containerColor = colors.background,
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(bottom = if (!isTablet) 82.dp else 12.dp)
+                )
             }
-        ) { innerPadding ->
-            Row(
+        ) { _ ->
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .statusBarsPadding()
             ) {
-                if (isTablet) {
-                    NavigationRail(modifier = Modifier.fillMaxHeight()) {
-                        MainTab.entries.forEach { tab ->
-                            NavigationRailItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) }
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (isTablet) {
+                        Row(modifier = Modifier.fillMaxHeight()) {
+                            NavigationRail(
+                                containerColor = colors.card,
+                                contentColor = colors.ink,
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                MainTab.entries.forEach { tab ->
+                                    val selected = currentTab == tab
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { currentTab = tab },
+                                        icon = { Icon(tab.icon, contentDescription = tab.label, modifier = Modifier.size(22.dp)) },
+                                        label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
+                                        colors = NavigationRailItemDefaults.colors(
+                                            selectedIconColor = colors.accent,
+                                            selectedTextColor = colors.accent,
+                                            indicatorColor = colors.accentSoft,
+                                            unselectedIconColor = colors.muted,
+                                            unselectedTextColor = colors.muted
+                                        )
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(colors.border)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        when (currentTab) {
+                            MainTab.ALBUMS -> AlbumsScreen(
+                                isTablet = isTablet,
+                                visibleCards = visibleAlbumCards,
+                                hiddenEmptyCount = hiddenEmptyNames.size,
+                                categories = categories,
+                                pendingInboxPhotos = pendingInboxPhotos,
+                                aiClusterProposals = aiClusterProposals,
+                                isClusteringProposals = isClusteringProposals,
+                                selectedMainCategory = selectedMain,
+                                selectedSubCategory = selectedSub,
+                                selectedPhotos = selectedPhotos,
+                                allPhotos = allPhotos,
+                                totalCount = totalCount,
+                                pendingSyncCount = pendingSyncCount,
+                                hasActiveSyncHistory = hasActiveSyncHistory,
+                                scanProgress = scanProgress,
+                                cloudConfig = settings.cloudConfig,
+                                onOpenAiEngine = { openAiEngine(null) },
+                                onSelectMainCategory = viewModel::selectMainCategory,
+                                onSelectSubCategory = viewModel::selectSubCategory,
+                                onStartScan = { guardReadThen { viewModel.startScan(forceReanalyze = false) } },
+                                onConfirmPendingPhoto = viewModel::confirmPendingPhoto,
+                                onConfirmAllPending = viewModel::confirmAllPendingPhotos,
+                                onReassignPendingPhoto = { photo -> reassigningPhoto = photo },
+                                onRunAiAutoCluster = {
+                                    if (!settings.cloudConfig.isConfigured) {
+                                        openAiEngine("配置任意多模态视觉模型 API Key 后，即可将待整理照片打包为 4×4 拼图并自动提议新分类。")
+                                    } else {
+                                        viewModel.runAutoClusterProposals()
+                                    }
+                                },
+                                onAcceptClusterProposal = viewModel::acceptClusterProposal,
+                                onDismissClusterProposal = viewModel::dismissClusterProposal,
+                                onOpenCreateCategory = { showCreateCategorySheet = true },
+                                onOpenManageCategories = { showManageCategoriesSheet = true },
+                                onSyncAll = { guardAllFilesThen { viewModel.syncToSystemAlbums(null) } },
+                                onSyncCategory = { cat -> guardAllFilesThen { viewModel.syncToSystemAlbums(cat) } },
+                                onUndoLatestSync = { guardAllFilesThen { viewModel.undoSync(null) } },
+                                onOpenPhoto = { photo -> viewingPhotoId = photo.mediaId }
+                            )
+
+                            MainTab.SEARCH -> SearchScreen(
+                                isTablet = isTablet,
+                                query = searchQuery,
+                                results = searchResults,
+                                totalIndexedCount = totalCount,
+                                visibleCategoryNames = visibleAlbumCards.map { it.mainCategory },
+                                onQueryChange = viewModel::updateSearchQuery,
+                                onOpenPhoto = { photo -> viewingPhotoId = photo.mediaId }
+                            )
+
+                            MainTab.CLEANUP -> CleanupScreen(
+                                isTablet = isTablet,
+                                duplicatesState = duplicatesState,
+                                onDeleteSelected = { ids ->
+                                    guardAllFilesThen { viewModel.deletePhotosByIds(ids) }
+                                }
+                            )
+
+                            MainTab.SETTINGS -> SettingsScreen(
+                                isTablet = isTablet,
+                                settings = settings,
+                                categories = categories,
+                                syncBatches = syncBatches,
+                                cloudCandidateCount = cloudCandidateCount,
+                                hasMediaReadPermission = hasMediaReadPermission,
+                                hasAllFilesAccess = hasAllFilesAccess,
+                                isScanning = scanProgress.isScanning,
+                                onSelectThemeMode = viewModel::setThemeMode,
+                                onOpenAiEngine = { openAiEngine(null) },
+                                onApplyPresetPack = { pack -> viewModel.applyPresetPack(pack, rematchImmediately = true) },
+                                onOpenCreateCategory = { showCreateCategorySheet = true },
+                                onRequestReadPermission = onRequestMediaReadPermission,
+                                onRequestAllFilesAccess = { showAllFilesRationale = true },
+                                onSetScanRoot = viewModel::setScanRoot,
+                                onAddCustomScanDir = viewModel::addCustomScanDir,
+                                onRemoveCustomScanDir = viewModel::removeCustomScanDir,
+                                onSetSkipHidden = viewModel::setSkipHiddenAndCache,
+                                onSetAutoBackgroundScan = viewModel::setAutoBackgroundScanEnabled,
+                                onSetPrivacyShield = viewModel::setPrivacyShieldEnabled,
+                                onRunCloudFallback = {
+                                    if (!settings.cloudConfig.isConfigured) {
+                                        openAiEngine("请先填写 API Key 并启用 AI 视觉引擎，即可开始 4×4 拼图精修。")
+                                    } else {
+                                        viewModel.runCloudFallback()
+                                    }
+                                },
+                                onForceFullScan = { guardReadThen { viewModel.startScan(forceReanalyze = true) } },
+                                onReclassifyLocally = viewModel::reclassifyLocally,
+                                onUpdateCategoryRule = { entity, sub, kw, desc ->
+                                    viewModel.updateCategoryRule(entity, sub, kw, desc)
+                                },
+                                onToggleCategoryEnabled = viewModel::toggleCategoryEnabled,
+                                onRenameMainCategory = viewModel::renameMainCategory,
+                                onAddSubCategory = viewModel::addSubCategory,
+                                onDeleteCategory = viewModel::deleteCategory,
+                                onUndoBatch = { batchId -> guardAllFilesThen { viewModel.undoSync(batchId) } }
                             )
                         }
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    when (currentTab) {
-                        MainTab.ALBUMS -> AlbumsScreen(
-                            isTablet = isTablet,
-                            cards = cards,
-                            categories = categories,
-                            selectedMainCategory = selectedMain,
-                            selectedSubCategory = selectedSub,
-                            selectedPhotos = selectedPhotos,
-                            allPhotos = allPhotos,
-                            totalCount = totalCount,
-                            pendingSyncCount = pendingSyncCount,
-                            hasActiveSyncHistory = hasActiveSyncHistory,
-                            scanProgress = scanProgress,
-                            onSelectMainCategory = viewModel::selectMainCategory,
-                            onSelectSubCategory = viewModel::selectSubCategory,
-                            onStartScan = { guardReadThen { viewModel.startScan(forceReanalyze = false) } },
-                            onSyncAll = { guardAllFilesThen { viewModel.syncToSystemAlbums(null) } },
-                            onSyncCategory = { cat -> guardAllFilesThen { viewModel.syncToSystemAlbums(cat) } },
-                            onUndoLatestSync = { guardAllFilesThen { viewModel.undoSync(null) } },
-                            onOpenPhoto = { photo -> viewingPhotoId = photo.mediaId }
-                        )
-
-                        MainTab.SEARCH -> SearchScreen(
-                            isTablet = isTablet,
-                            query = searchQuery,
-                            results = searchResults,
-                            totalIndexedCount = totalCount,
-                            onQueryChange = viewModel::updateSearchQuery,
-                            onOpenPhoto = { photo -> viewingPhotoId = photo.mediaId }
-                        )
-
-                        MainTab.CLEANUP -> CleanupScreen(
-                            duplicatesState = duplicatesState,
-                            onDeleteSelected = { ids ->
-                                guardAllFilesThen { viewModel.deletePhotosByIds(ids) }
-                            }
-                        )
-
-                        MainTab.SETTINGS -> SettingsScreen(
-                            settings = settings,
-                            categories = categories,
-                            syncBatches = syncBatches,
-                            cloudCandidateCount = cloudCandidateCount,
-                            hasMediaReadPermission = hasMediaReadPermission,
-                            hasAllFilesAccess = hasAllFilesAccess,
-                            isScanning = scanProgress.isScanning,
-                            onRequestReadPermission = onRequestMediaReadPermission,
-                            onRequestAllFilesAccess = { showAllFilesRationale = true },
-                            onSetScanRoot = viewModel::setScanRoot,
-                            onAddCustomScanDir = viewModel::addCustomScanDir,
-                            onRemoveCustomScanDir = viewModel::removeCustomScanDir,
-                            onSetSkipHidden = viewModel::setSkipHiddenAndCache,
-                            onSetAutoBackgroundScan = viewModel::setAutoBackgroundScanEnabled,
-                            onSetPrivacyShield = viewModel::setPrivacyShieldEnabled,
-                            onUpdateCloudConfig = viewModel::updateCloudConfig,
-                            onRunCloudFallback = viewModel::runCloudFallback,
-                            onForceFullScan = { guardReadThen { viewModel.startScan(forceReanalyze = true) } },
-                            onReclassifyLocally = viewModel::reclassifyLocally,
-                            onUpdateCategoryRule = viewModel::updateCategoryRule,
-                            onAddSubCategory = viewModel::addSubCategory,
-                            onDeleteCustomCategory = viewModel::deleteCustomCategory,
-                            onUndoBatch = { batchId -> guardAllFilesThen { viewModel.undoSync(batchId) } }
-                        )
-                    }
+                // Floating translucent pill bottom navigation bar on phone portrait
+                if (!isTablet && !(currentTab == MainTab.ALBUMS && selectedMain != null)) {
+                    FloatingPillBottomBar(
+                        currentTab = currentTab,
+                        onSelectTab = { currentTab = it },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                    )
                 }
             }
         }
 
+        // Photo Viewer
         if (viewingPhoto != null) {
             PhotoViewerDialog(
                 photo = viewingPhoto,
@@ -216,8 +334,69 @@ fun MainScreen(
                 onReassignCategory = { newMain, newSub ->
                     viewModel.reassignPhotoCategory(viewingPhoto, newMain, newSub)
                 },
+                onRequestCreateCategory = { showCreateCategorySheet = true },
                 onTogglePrivacy = { viewModel.togglePhotoPrivacy(viewingPhoto) },
                 onCopiedText = { msg -> viewModel.showMessage(msg) }
+            )
+        }
+
+        // Direct-access AI Engine ModalBottomSheet
+        if (showAiEngineSheet) {
+            AiEngineBottomSheet(
+                currentConfig = settings.cloudConfig,
+                privacyShieldEnabled = settings.privacyShieldEnabled,
+                connectionTestState = connectionTestState,
+                hintBanner = aiEngineHintBanner,
+                onDismiss = {
+                    showAiEngineSheet = false
+                    aiEngineHintBanner = null
+                },
+                onPrivacyShieldChange = viewModel::setPrivacyShieldEnabled,
+                onSaveConfig = viewModel::updateCloudConfig,
+                onTestAndEnable = viewModel::testAndEnableCloudConfig
+            )
+        }
+
+        // Create Custom Category ModalBottomSheet
+        if (showCreateCategorySheet) {
+            CreateCategoryBottomSheet(
+                onDismiss = { showCreateCategorySheet = false },
+                onCreate = { name, desc, rematch ->
+                    viewModel.createCustomCategory(name, desc, rematch)
+                }
+            )
+        }
+
+        // Quick Category Picker (from Triage Inbox "改类")
+        reassigningPhoto?.let { photo ->
+            QuickCategoryPickerBottomSheet(
+                title = "改类 · 选择目标相册",
+                currentMain = photo.mainCategory,
+                currentSub = photo.subCategory,
+                categories = categories,
+                onDismiss = { reassigningPhoto = null },
+                onSelect = { main, sub ->
+                    viewModel.reassignPhotoCategory(photo, main, sub)
+                    reassigningPhoto = null
+                },
+                onRequestCreateCategory = {
+                    reassigningPhoto = null
+                    showCreateCategorySheet = true
+                }
+            )
+        }
+
+        // Manage Categories & Hidden Empty Categories ModalBottomSheet
+        if (showManageCategoriesSheet) {
+            ManageCategoriesBottomSheet(
+                activePresetPackId = settings.activePresetPackId,
+                allCards = allAlbumCards,
+                onDismiss = { showManageCategoriesSheet = false },
+                onApplyPresetPack = { pack -> viewModel.applyPresetPack(pack, rematchImmediately = true) },
+                onCreateCategory = { showCreateCategorySheet = true },
+                onToggleMainEnabled = viewModel::toggleMainCategoryEnabled,
+                onRenameMainCategory = viewModel::renameMainCategory,
+                onDeleteMainCategory = viewModel::deleteMainCategory
             )
         }
     }
@@ -225,23 +404,90 @@ fun MainScreen(
     if (showAllFilesRationale) {
         AlertDialog(
             onDismissRequest = { showAllFilesRationale = false },
-            title = { Text("需要开启「所有文件访问权限」") },
+            containerColor = colors.card,
+            title = { Text("需要开启「所有文件访问权限」", color = colors.ink) },
             text = {
                 Text(
-                    "为将确认后的照片整理到系统相册（Pictures/拾光分类/<一级大类>/）、支持一键撤销同步或安全清理重复照片，Android 系统需要你授予「拾光分类」所有文件访问权限。\n\n仅扫描与虚拟预览不需要此权限。"
+                    text = "为将确认后的照片整理到系统相册（Pictures/拾光分类/<一级大类>/）、支持一键撤销同步或安全清理重复照片，Android 系统需要你授予「拾光分类」所有文件访问权限。\n\n仅扫描与虚拟预览不需要此权限。",
+                    color = colors.muted
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    showAllFilesRationale = false
-                    onOpenAllFilesAccessSettings()
-                }) {
+                Button(
+                    onClick = {
+                        showAllFilesRationale = false
+                        onOpenAllFilesAccessSettings()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)
+                ) {
                     Text("前往系统设置开启")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAllFilesRationale = false }) { Text("暂不开启") }
+                TextButton(onClick = { showAllFilesRationale = false }) {
+                    Text("暂不开启", color = colors.muted)
+                }
             }
         )
+    }
+}
+
+@Composable
+private fun FloatingPillBottomBar(
+    currentTab: MainTab,
+    onSelectTab: (MainTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = EditorialTheme.colors
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = colors.navPillSurface,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = modifier
+            .shadow(
+                elevation = if (colors.isDark) 10.dp else 14.dp,
+                shape = RoundedCornerShape(999.dp),
+                ambientColor = Color.Black.copy(alpha = 0.10f),
+                spotColor = Color.Black.copy(alpha = 0.14f)
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MainTab.entries.forEach { tab ->
+                val selected = currentTab == tab
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (selected) colors.accentSoft else Color.Transparent)
+                        .clickable { onSelectTab(tab) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = if (selected) colors.accent else colors.muted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) colors.accent else colors.muted
+                        )
+                    }
+                }
+            }
+        }
     }
 }

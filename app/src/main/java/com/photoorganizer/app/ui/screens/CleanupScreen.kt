@@ -1,5 +1,6 @@
 package com.photoorganizer.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,15 +19,14 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -52,13 +51,16 @@ import com.photoorganizer.app.domain.dedup.DuplicateGroup
 import com.photoorganizer.app.domain.dedup.DuplicateGroupType
 import com.photoorganizer.app.domain.dedup.PhotoSimilarityItem
 import com.photoorganizer.app.ui.DuplicateSummaryState
+import com.photoorganizer.app.ui.theme.EditorialTheme
 import java.io.File
 
 @Composable
 fun CleanupScreen(
+    isTablet: Boolean,
     duplicatesState: DuplicateSummaryState,
     onDeleteSelected: (Set<Long>) -> Unit
 ) {
+    val colors = EditorialTheme.colors
     var selectedTab by remember { mutableStateOf(DuplicateGroupType.EXACT_MD5) }
     val activeGroups = if (selectedTab == DuplicateGroupType.EXACT_MD5) {
         duplicatesState.exactGroups
@@ -69,7 +71,6 @@ fun CleanupScreen(
     var selectedDeleteIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showConfirmDelete by remember { mutableStateOf(false) }
 
-    // Initialize default selection whenever active groups change (protects recommended original/sharpest photo)
     LaunchedEffect(activeGroups) {
         selectedDeleteIds = activeGroups.flatMap { it.defaultSelectedDeleteIds }.toSet()
     }
@@ -85,7 +86,8 @@ fun CleanupScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .background(colors.background)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
@@ -93,35 +95,66 @@ fun CleanupScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("重复与相似清理", style = MaterialTheme.typography.titleLarge)
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text("重复清理", style = MaterialTheme.typography.headlineSmall, color = colors.ink)
                 Text(
-                    text = "自动保留原图/最高清照片，勾选多余副本一键释放空间",
+                    text = "自动保护原图与最清晰照片，安全释放多余空间",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = colors.muted
                 )
             }
             Button(
                 onClick = { showConfirmDelete = true },
                 enabled = selectedDeleteIds.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.danger,
+                    contentColor = Color.White
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
             ) {
-                Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("清理 ${selectedDeleteIds.size} 张 ($selectedMbText)")
+                Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("清理 ${selectedDeleteIds.size} 张 ($selectedMbText)", style = MaterialTheme.typography.labelMedium)
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val md5Selected = selectedTab == DuplicateGroupType.EXACT_MD5
             FilterChip(
-                selected = selectedTab == DuplicateGroupType.EXACT_MD5,
+                selected = md5Selected,
                 onClick = { selectedTab = DuplicateGroupType.EXACT_MD5 },
-                label = { Text("完全重复 MD5 (${duplicatesState.exactGroups.size} 组)") }
+                label = { Text("完全重复 MD5 (${duplicatesState.exactGroups.size} 组)") },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = colors.card,
+                    labelColor = colors.ink,
+                    selectedContainerColor = colors.accentSoft,
+                    selectedLabelColor = colors.accent
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = md5Selected,
+                    borderColor = colors.border,
+                    selectedBorderColor = colors.accent
+                )
             )
+            val dhashSelected = selectedTab == DuplicateGroupType.SIMILAR_DHASH
             FilterChip(
-                selected = selectedTab == DuplicateGroupType.SIMILAR_DHASH,
+                selected = dhashSelected,
                 onClick = { selectedTab = DuplicateGroupType.SIMILAR_DHASH },
-                label = { Text("相似连拍 dHash (${duplicatesState.similarGroups.size} 组)") }
+                label = { Text("相似连拍 dHash (${duplicatesState.similarGroups.size} 组)") },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = colors.card,
+                    labelColor = colors.ink,
+                    selectedContainerColor = colors.accentSoft,
+                    selectedLabelColor = colors.accent
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = dhashSelected,
+                    borderColor = colors.border,
+                    selectedBorderColor = colors.accent
+                )
             )
         }
 
@@ -130,20 +163,27 @@ fun CleanupScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = if (selectedTab == DuplicateGroupType.EXACT_MD5) {
-                        "暂未发现完全相同的重复照片"
-                    } else {
-                        "暂未发现相似连拍照片（汉明距离 ≤ 8）"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Surface(
+                    color = colors.card,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, colors.border)
+                ) {
+                    Text(
+                        text = if (selectedTab == DuplicateGroupType.EXACT_MD5) {
+                            "暂未发现完全相同的重复照片"
+                        } else {
+                            "暂未发现相似连拍照片（汉明距离 ≤ 8）"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.muted,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)
+                    )
+                }
             }
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(bottom = if (isTablet) 24.dp else 108.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(activeGroups, key = { it.groupId }) { group ->
@@ -166,9 +206,13 @@ fun CleanupScreen(
     if (showConfirmDelete) {
         AlertDialog(
             onDismissRequest = { showConfirmDelete = false },
-            title = { Text("确认清理选中的 ${selectedDeleteIds.size} 张照片？") },
+            containerColor = colors.card,
+            title = { Text("确认清理选中的 ${selectedDeleteIds.size} 张照片？", color = colors.ink) },
             text = {
-                Text("预计可释放 $selectedMbText 存储空间。每组中标记为「保留」的原图/最高清照片不会被删除。")
+                Text(
+                    text = "预计可释放 $selectedMbText 存储空间。每组中标记为「保留原图 / 最清晰」的照片不会被删除。",
+                    color = colors.muted
+                )
             },
             confirmButton = {
                 Button(
@@ -177,13 +221,15 @@ fun CleanupScreen(
                         showConfirmDelete = false
                         onDeleteSelected(toDelete)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.danger, contentColor = Color.White)
                 ) {
                     Text("确认清理")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showConfirmDelete = false }) { Text("取消") }
+                TextButton(onClick = { showConfirmDelete = false }) {
+                    Text("取消", color = colors.muted)
+                }
             }
         )
     }
@@ -195,25 +241,28 @@ private fun DuplicateGroupCard(
     selectedIds: Set<Long>,
     onToggleSelect: (Long) -> Unit
 ) {
+    val colors = EditorialTheme.colors
     val headerLabel = if (group.type == DuplicateGroupType.EXACT_MD5) {
-        "完全一致 (${group.items.size} 张)"
+        "完全一致 · ${group.items.size} 张"
     } else {
-        "高度相似连拍 (${group.items.size} 张 · 汉明距离 ≤ ${group.maxHammingDistance})"
+        "相似连拍 · ${group.items.size} 张（汉明距离 ≤ ${group.maxHammingDistance}）"
     }
 
-    Card(
+    Surface(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 text = headerLabel,
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                color = colors.ink
             )
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -223,7 +272,7 @@ private fun DuplicateGroupCard(
                     DuplicatePhotoTile(
                         item = item,
                         isRecommendedKeep = isKeep,
-                        keepLabel = if (group.type == DuplicateGroupType.EXACT_MD5) "保留原图" else "保留最清晰",
+                        keepLabel = if (group.type == DuplicateGroupType.EXACT_MD5) "保留原图" else "最清晰",
                         isSelectedForDelete = isSelectedForDelete,
                         onClick = { onToggleSelect(item.mediaId) }
                     )
@@ -241,6 +290,7 @@ private fun DuplicatePhotoTile(
     isSelectedForDelete: Boolean,
     onClick: () -> Unit
 ) {
+    val colors = EditorialTheme.colors
     val imgModel: Any = remember(item.filePath, item.contentUri) {
         File(item.filePath).takeIf { it.exists() } ?: item.contentUri
     }
@@ -250,13 +300,13 @@ private fun DuplicatePhotoTile(
         modifier = Modifier
             .width(136.dp)
             .clickable(onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(
             modifier = Modifier
                 .size(136.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .background(colors.softSurface)
         ) {
             AsyncImage(
                 model = imgModel,
@@ -267,40 +317,58 @@ private fun DuplicatePhotoTile(
 
             if (isRecommendedKeep && !isSelectedForDelete) {
                 Surface(
-                    color = Color(0xFF2E7D32).copy(alpha = 0.9f),
-                    shape = RoundedCornerShape(bottomEnd = 10.dp),
-                    modifier = Modifier.align(Alignment.TopStart)
+                    color = colors.success.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
                 ) {
                     Text(
                         text = keepLabel,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            } else if (isSelectedForDelete) {
+                Surface(
+                    color = colors.danger.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                ) {
+                    Text(
+                        text = "待清理",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
             }
 
             Icon(
-                imageVector = if (isSelectedForDelete) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                imageVector = if (isSelectedForDelete) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
                 contentDescription = if (isSelectedForDelete) "已选中清理" else "保留",
-                tint = if (isSelectedForDelete) MaterialTheme.colorScheme.error else Color.White,
+                tint = if (isSelectedForDelete) colors.danger else Color.White,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(6.dp)
-                    .size(24.dp)
+                    .size(22.dp)
             )
         }
 
         Text(
             text = item.fileName,
             style = MaterialTheme.typography.bodySmall,
+            color = colors.ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = "${item.width}×${item.height} · ${sizeKb} KB",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            text = "${item.width}×${item.height} · $sizeKb KB",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.muted
         )
     }
 }

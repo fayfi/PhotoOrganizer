@@ -142,6 +142,18 @@ interface PhotoDao {
 
     @Query(
         """
+        SELECT * FROM photos
+        WHERE isPrivateLocalOnly = 0
+          AND classificationSource != 'MANUAL'
+          AND (reviewStatus = 'PENDING' OR confidence < :threshold)
+        ORDER BY confidence ASC, dateTakenMs DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun getAutoClusterCandidates(threshold: Float, limit: Int = 16): List<PhotoEntity>
+
+    @Query(
+        """
         SELECT COUNT(*) FROM photos
         WHERE isPrivateLocalOnly = 0
           AND classificationSource != 'MANUAL'
@@ -160,13 +172,34 @@ interface PhotoDao {
     @Query("DELETE FROM photos WHERE mediaId IN (:mediaIds)")
     suspend fun deleteByIds(mediaIds: List<Long>)
 
-    @Query("UPDATE photos SET mainCategory = :mainCategory, subCategory = :subCategory, confidence = 1.0, classificationSource = 'MANUAL', classificationReason = '用户手动分类', ocrSearchTokens = :searchTokens WHERE mediaId = :mediaId")
+    @Query(
+        """
+        UPDATE photos
+        SET mainCategory = :mainCategory,
+            subCategory = :subCategory,
+            confidence = 1.0,
+            classificationSource = 'MANUAL',
+            classificationReason = '用户手动分类',
+            ocrSearchTokens = :searchTokens,
+            reviewStatus = 'CONFIRMED'
+        WHERE mediaId = :mediaId
+        """
+    )
     suspend fun updateManualCategory(
         mediaId: Long,
         mainCategory: String,
         subCategory: String,
         searchTokens: String
     )
+
+    @Query("UPDATE photos SET reviewStatus = :status WHERE mediaId = :mediaId")
+    suspend fun updateReviewStatus(mediaId: Long, status: String)
+
+    @Query("UPDATE photos SET reviewStatus = 'CONFIRMED' WHERE reviewStatus = 'PENDING'")
+    suspend fun confirmAllPending(): Int
+
+    @Query("UPDATE photos SET mainCategory = :newMain WHERE mainCategory = :oldMain")
+    suspend fun renameMainCategory(oldMain: String, newMain: String)
 
     @Query("UPDATE photos SET isPrivateLocalOnly = :isPrivate, privacyReason = :reason WHERE mediaId = :mediaId")
     suspend fun updatePrivacyFlag(mediaId: Long, isPrivate: Boolean, reason: String?)
@@ -200,6 +233,21 @@ interface CategoryDao {
 
     @Query("DELETE FROM category_definitions WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM category_definitions WHERE mainCategory = :mainCategory")
+    suspend fun deleteByMainCategory(mainCategory: String)
+
+    @Query("UPDATE category_definitions SET mainCategory = :newMain WHERE mainCategory = :oldMain")
+    suspend fun renameMainCategory(oldMain: String, newMain: String)
+
+    @Query("UPDATE category_definitions SET isEnabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: String, enabled: Boolean)
+
+    @Query("UPDATE category_definitions SET isEnabled = :enabled WHERE mainCategory = :mainCategory")
+    suspend fun setMainCategoryEnabled(mainCategory: String, enabled: Boolean)
+
+    @Query("DELETE FROM category_definitions WHERE isUserCustom = 0")
+    suspend fun deleteBuiltInCategories()
 }
 
 @Dao

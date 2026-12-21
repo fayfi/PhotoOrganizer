@@ -13,10 +13,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.photoorganizer.app.ui.MainScreen
 import com.photoorganizer.app.ui.MainViewModel
 import com.photoorganizer.app.ui.theme.PhotoOrganizerTheme
@@ -43,7 +46,16 @@ class MainActivity : ComponentActivity() {
         refreshPermissionStates()
 
         setContent {
-            PhotoOrganizerTheme {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val isDark = settings.themeMode.isDark
+
+            SideEffect {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !isDark
+                controller.isAppearanceLightNavigationBars = !isDark
+            }
+
+            PhotoOrganizerTheme(themeMode = settings.themeMode) {
                 MainScreen(
                     viewModel = viewModel,
                     hasMediaReadPermission = hasMediaReadPermission,

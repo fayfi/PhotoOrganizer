@@ -1,5 +1,6 @@
 package com.photoorganizer.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,24 +13,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,7 +37,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,12 +44,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -59,10 +56,10 @@ import coil.compose.AsyncImage
 import com.photoorganizer.app.data.db.CategoryDefinitionEntity
 import com.photoorganizer.app.data.db.PhotoEntity
 import com.photoorganizer.app.data.db.SyncStatus
-import com.photoorganizer.app.domain.classifier.ClassificationSource
+import com.photoorganizer.app.domain.triage.TriageEngine
+import com.photoorganizer.app.ui.theme.EditorialTheme
 import java.io.File
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PhotoViewerDialog(
     photo: PhotoEntity,
@@ -70,9 +67,11 @@ fun PhotoViewerDialog(
     isTablet: Boolean,
     onDismiss: () -> Unit,
     onReassignCategory: (String, String) -> Unit,
+    onRequestCreateCategory: () -> Unit,
     onTogglePrivacy: () -> Unit,
     onCopiedText: (String) -> Unit
 ) {
+    val colors = EditorialTheme.colors
     val clipboard = LocalClipboardManager.current
     var showCategoryPicker by remember { mutableStateOf(false) }
 
@@ -84,17 +83,16 @@ fun PhotoViewerDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(if (isTablet) 24.dp else 0.dp),
-            shape = RoundedCornerShape(if (isTablet) 20.dp else 0.dp),
-            color = MaterialTheme.colorScheme.surface
+            shape = RoundedCornerShape(if (isTablet) 22.dp else 0.dp),
+            color = colors.card
         ) {
             if (isTablet) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    // Left image canvas
                     Box(
                         modifier = Modifier
                             .weight(1.3f)
                             .fillMaxHeight()
-                            .background(Color(0xFF101012)),
+                            .background(Color(0xFF101114)),
                         contentAlignment = Alignment.Center
                     ) {
                         PhotoImageContent(photo = photo, modifier = Modifier.fillMaxSize())
@@ -102,20 +100,19 @@ fun PhotoViewerDialog(
                             onClick = onDismiss,
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .padding(12.dp)
-                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                                .padding(14.dp)
+                                .background(Color.Black.copy(alpha = 0.55f), CircleShape)
                         ) {
-                            Icon(Icons.Default.Close, contentDescription = "关闭", tint = Color.White)
+                            Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White)
                         }
                     }
 
-                    // Right info & actions panel
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                             .verticalScroll(rememberScrollState())
-                            .padding(20.dp),
+                            .padding(22.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         PhotoInfoPanelContent(
@@ -135,7 +132,7 @@ fun PhotoViewerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .background(Color(0xFF101012)),
+                            .background(Color(0xFF101114)),
                         contentAlignment = Alignment.Center
                     ) {
                         PhotoImageContent(photo = photo, modifier = Modifier.fillMaxSize())
@@ -143,10 +140,11 @@ fun PhotoViewerDialog(
                             onClick = onDismiss,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
+                                .statusBarsPadding()
                                 .padding(12.dp)
-                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                                .background(Color.Black.copy(alpha = 0.55f), CircleShape)
                         ) {
-                            Icon(Icons.Default.Close, contentDescription = "关闭", tint = Color.White)
+                            Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = Color.White)
                         }
                     }
                     Column(
@@ -154,8 +152,8 @@ fun PhotoViewerDialog(
                             .fillMaxWidth()
                             .weight(1.1f)
                             .verticalScroll(rememberScrollState())
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         PhotoInfoPanelContent(
                             photo = photo,
@@ -173,7 +171,8 @@ fun PhotoViewerDialog(
     }
 
     if (showCategoryPicker) {
-        CategoryPickerDialog(
+        QuickCategoryPickerBottomSheet(
+            title = "重新指定分类",
             currentMain = photo.mainCategory,
             currentSub = photo.subCategory,
             categories = categories,
@@ -181,6 +180,10 @@ fun PhotoViewerDialog(
             onSelect = { main, sub ->
                 showCategoryPicker = false
                 onReassignCategory(main, sub)
+            },
+            onRequestCreateCategory = {
+                showCategoryPicker = false
+                onRequestCreateCategory()
             }
         )
     }
@@ -208,99 +211,124 @@ private fun PhotoInfoPanelContent(
     onTogglePrivacy: () -> Unit,
     onCopyOcr: () -> Unit
 ) {
-    val source = ClassificationSource.fromCode(photo.classificationSource)
+    val colors = EditorialTheme.colors
+    val sourceLabel = TriageEngine.sourceBadgeLabel(photo.classificationSource)
     val confPct = (photo.confidence * 100).toInt()
 
     Text(
         text = photo.fileName,
         style = MaterialTheme.typography.titleMedium,
+        color = colors.ink,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis
     )
 
     FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        AssistChip(onClick = onEditCategory, label = { Text(photo.mainCategory) })
-        AssistChip(onClick = onEditCategory, label = { Text(photo.subCategory) })
-        AssistChip(onClick = {}, label = { Text("来源: ${source.displayLabel} ($confPct%)") })
-        AssistChip(
-            onClick = {},
-            label = { Text(if (photo.syncStatus == SyncStatus.SYNCED) "已同步系统相册" else "虚拟预览") }
+        EditorialTagPill(text = photo.mainCategory, highlighted = true, onClick = onEditCategory)
+        if (photo.subCategory != photo.mainCategory) {
+            EditorialTagPill(text = photo.subCategory, highlighted = false, onClick = onEditCategory)
+        }
+        EditorialTagPill(text = "$sourceLabel · $confPct%", highlighted = false)
+        EditorialTagPill(
+            text = if (photo.syncStatus == SyncStatus.SYNCED) "已同步系统相册" else "虚拟预览",
+            highlighted = false
         )
     }
 
-    if (photo.classificationReason.isNotBlank()) {
-        Text(
-            text = "判定依据：${photo.classificationReason}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
+    Text(
+        text = "归类依据：${TriageEngine.conciseReason(photo)}",
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.muted
+    )
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Button(onClick = onEditCategory, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+        Button(
+            onClick = onEditCategory,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = colors.accent,
+                contentColor = colors.onAccent
+            ),
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("修改分类")
         }
-        FilledTonalButton(onClick = onTogglePrivacy, modifier = Modifier.weight(1f)) {
+        OutlinedButton(
+            onClick = onTogglePrivacy,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, if (photo.isPrivateLocalOnly) colors.accent else colors.border),
+            modifier = Modifier.weight(1f)
+        ) {
             Icon(
-                if (photo.isPrivateLocalOnly) Icons.Default.Lock else Icons.Default.LockOpen,
+                if (photo.isPrivateLocalOnly) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                 contentDescription = null,
+                tint = if (photo.isPrivateLocalOnly) colors.accent else colors.ink,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(Modifier.width(6.dp))
-            Text(if (photo.isPrivateLocalOnly) "已隐私锁定" else "设为隐私保护")
+            Text(
+                text = if (photo.isPrivateLocalOnly) "已隐私锁定" else "隐私保护",
+                color = if (photo.isPrivateLocalOnly) colors.accent else colors.ink
+            )
         }
     }
 
     if (photo.isPrivateLocalOnly) {
         Surface(
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-            shape = RoundedCornerShape(10.dp)
+            color = colors.accentSoft,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.25f)),
+            modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = "隐私保护盾生效中：${photo.privacyReason ?: "仅本地处理"}，绝不会上传至任何云端模型。",
+                text = "隐私保护盾生效中：${photo.privacyReason ?: "仅本地处理"}，绝不上传至任何云端模型。",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(10.dp)
+                color = colors.ink,
+                modifier = Modifier.padding(12.dp)
             )
         }
     }
 
-    HorizontalDivider()
+    HorizontalDivider(color = colors.border)
 
-    // OCR section
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("端侧识别文字 (OCR)", style = MaterialTheme.typography.titleSmall)
+        Text("端侧识别文字 (OCR)", style = MaterialTheme.typography.titleSmall, color = colors.ink)
         if (photo.ocrText.isNotBlank()) {
-            OutlinedButton(onClick = onCopyOcr) {
-                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+            OutlinedButton(
+                onClick = onCopyOcr,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, colors.border)
+            ) {
+                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp), tint = colors.ink)
                 Spacer(Modifier.width(4.dp))
-                Text("复制文字")
+                Text("复制文字", color = colors.ink)
             }
         }
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = colors.softSurface,
         shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, colors.border),
         modifier = Modifier.fillMaxWidth()
     ) {
         if (photo.ocrText.isBlank()) {
             Text(
                 text = "未识别到明显文字内容",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.muted,
                 modifier = Modifier.padding(12.dp)
             )
         } else {
@@ -308,6 +336,7 @@ private fun PhotoInfoPanelContent(
                 Text(
                     text = photo.ocrText,
                     style = MaterialTheme.typography.bodySmall,
+                    color = colors.ink,
                     modifier = Modifier.padding(12.dp)
                 )
             }
@@ -318,7 +347,7 @@ private fun PhotoInfoPanelContent(
         Text(
             text = "视觉标签：${photo.imageLabels}",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = colors.muted
         )
     }
 
@@ -331,65 +360,28 @@ private fun PhotoInfoPanelContent(
     Text(
         text = metaLines.joinToString("\n"),
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
+        color = colors.muted
     )
 }
 
 @Composable
-private fun CategoryPickerDialog(
-    currentMain: String,
-    currentSub: String,
-    categories: List<CategoryDefinitionEntity>,
-    onDismiss: () -> Unit,
-    onSelect: (String, String) -> Unit
+private fun EditorialTagPill(
+    text: String,
+    highlighted: Boolean,
+    onClick: (() -> Unit)? = null
 ) {
-    val grouped = remember(categories) { categories.groupBy { it.mainCategory } }
-    var selectedMain by remember { mutableStateOf(currentMain) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("重新指定分类") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                grouped.forEach { (main, subs) ->
-                    Text(
-                        text = main,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (main == selectedMain) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedMain = main }
-                            .padding(vertical = 4.dp)
-                    )
-                    subs.forEach { sub ->
-                        val isCurrent = main == currentMain && sub.subCategory == currentSub
-                        Surface(
-                            color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelect(main, sub.subCategory) }
-                        ) {
-                            Text(
-                                text = sub.subCategory,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        }
-    )
+    val colors = EditorialTheme.colors
+    Surface(
+        color = if (highlighted) colors.accentSoft else colors.softSurface,
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, if (highlighted) colors.accent.copy(alpha = 0.35f) else colors.border),
+        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (highlighted) colors.accent else colors.ink,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
+    }
 }

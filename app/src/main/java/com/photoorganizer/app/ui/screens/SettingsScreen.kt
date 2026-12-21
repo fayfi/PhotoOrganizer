@@ -1,6 +1,10 @@
 package com.photoorganizer.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,24 +18,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,8 +44,10 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,15 +57,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.photoorganizer.app.data.db.CategoryDefinitionEntity
 import com.photoorganizer.app.data.db.SyncBatchSummary
 import com.photoorganizer.app.data.prefs.AppSettings
-import com.photoorganizer.app.domain.cloud.CloudConfig
-import com.photoorganizer.app.domain.cloud.CloudProviderPreset
+import com.photoorganizer.app.domain.classifier.CategoryPresetPack
+import com.photoorganizer.app.ui.theme.AppThemeMode
+import com.photoorganizer.app.ui.theme.EditorialTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -66,6 +75,7 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
+    isTablet: Boolean,
     settings: AppSettings,
     categories: List<CategoryDefinitionEntity>,
     syncBatches: List<SyncBatchSummary>,
@@ -73,6 +83,10 @@ fun SettingsScreen(
     hasMediaReadPermission: Boolean,
     hasAllFilesAccess: Boolean,
     isScanning: Boolean,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onOpenAiEngine: () -> Unit,
+    onApplyPresetPack: (CategoryPresetPack) -> Unit,
+    onOpenCreateCategory: () -> Unit,
     onRequestReadPermission: () -> Unit,
     onRequestAllFilesAccess: () -> Unit,
     onSetScanRoot: (String, Boolean) -> Unit,
@@ -81,36 +95,367 @@ fun SettingsScreen(
     onSetSkipHidden: (Boolean) -> Unit,
     onSetAutoBackgroundScan: (Boolean) -> Unit,
     onSetPrivacyShield: (Boolean) -> Unit,
-    onUpdateCloudConfig: (CloudConfig) -> Unit,
     onRunCloudFallback: () -> Unit,
     onForceFullScan: () -> Unit,
     onReclassifyLocally: () -> Unit,
-    onUpdateCategoryRule: (CategoryDefinitionEntity, String, String) -> Unit,
-    onAddSubCategory: (String, String, String) -> Unit,
-    onDeleteCustomCategory: (CategoryDefinitionEntity) -> Unit,
+    onUpdateCategoryRule: (CategoryDefinitionEntity, String, String, String) -> Unit,
+    onToggleCategoryEnabled: (CategoryDefinitionEntity, Boolean) -> Unit,
+    onRenameMainCategory: (String, String) -> Unit,
+    onAddSubCategory: (String, String, String, String) -> Unit,
+    onDeleteCategory: (CategoryDefinitionEntity) -> Unit,
     onUndoBatch: (String) -> Unit
 ) {
+    val colors = EditorialTheme.colors
     var customDirInput by remember { mutableStateOf("") }
     var editingRule by remember { mutableStateOf<CategoryDefinitionEntity?>(null) }
     var addingToMain by remember { mutableStateOf<String?>(null) }
+    var renamingMain by remember { mutableStateOf<String?>(null) }
     var expandedMain by remember { mutableStateOf<String?>(null) }
 
-    // Local draft for cloud config so text fields feel responsive
-    var cloudBaseUrl by remember(settings.cloudConfig.baseUrl) { mutableStateOf(settings.cloudConfig.baseUrl) }
-    var cloudApiKey by remember(settings.cloudConfig.apiKey) { mutableStateOf(settings.cloudConfig.apiKey) }
-    var cloudModel by remember(settings.cloudConfig.model) { mutableStateOf(settings.cloudConfig.model) }
-    var cloudThreshold by remember(settings.cloudConfig.confidenceThreshold) { mutableStateOf(settings.cloudConfig.confidenceThreshold) }
-
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(
+            start = 18.dp,
+            end = 18.dp,
+            top = 14.dp,
+            bottom = if (isTablet) 32.dp else 108.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
     ) {
         item {
-            Text("设置与分类引擎", style = MaterialTheme.typography.titleLarge)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("设置", style = MaterialTheme.typography.headlineSmall, color = colors.ink)
+                Text(
+                    text = "主题外观、AI 视觉引擎、自定义分类与隐私同步管理",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.muted
+                )
+            }
         }
 
-        // 1. Permissions Card
+        // 1. Theme Selector (3 Editorial Themes)
+        item {
+            SettingsSectionCard(title = "外观主题") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AppThemeMode.entries.forEach { mode ->
+                        val selected = settings.themeMode == mode
+                        Surface(
+                            color = if (selected) colors.accentSoft else colors.softSurface.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) colors.accent else colors.border
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectThemeMode(mode) }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                // Swatch preview circle
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(mode.previewBgHex))
+                                        .padding(4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(mode.previewAccentHex))
+                                    )
+                                }
+                                Text(
+                                    text = mode.displayName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) colors.accent else colors.ink
+                                )
+                                Text(
+                                    text = mode.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. AI Visual Engine Summary Card (opens AiEngineBottomSheet directly)
+        item {
+            val aiReady = settings.cloudConfig.isReady
+            SettingsSectionCard(title = "AI 视觉引擎") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (aiReady) colors.success else colors.muted.copy(alpha = 0.5f))
+                        )
+                        Column {
+                            Text(
+                                text = if (aiReady) {
+                                    "${settings.cloudConfig.activeProviderShortName} · ${settings.cloudConfig.strategyMode.title}"
+                                } else {
+                                    "当前运行：纯离线模式（0 费用）"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.ink
+                            )
+                            Text(
+                                text = if (aiReady) {
+                                    "模型：${settings.cloudConfig.model}"
+                                } else {
+                                    "可随时接入通义千问 VL、豆包、Gemini 或智谱 GLM-4V"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onOpenAiEngine,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accent,
+                            contentColor = colors.onAccent
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("配置 AI 引擎")
+                    }
+                    OutlinedButton(
+                        onClick = onRunCloudFallback,
+                        enabled = !isScanning,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = colors.ink, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("云端精修 ($cloudCandidateCount)", color = colors.ink)
+                    }
+                }
+            }
+        }
+
+        // 3. Privacy Shield
+        item {
+            SettingsSectionCard(title = "隐私保护盾") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Outlined.Shield, contentDescription = null, tint = colors.accent)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("敏感图片永不上传云端（默认开启）", style = MaterialTheme.typography.titleSmall, color = colors.ink)
+                        Text(
+                            text = "自动识别身份证、证件照、证书、个人简历与银行卡，强制仅在本地处理。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.muted
+                        )
+                    }
+                    Switch(
+                        checked = settings.privacyShieldEnabled,
+                        onCheckedChange = onSetPrivacyShield,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colors.onAccent,
+                            checkedTrackColor = colors.accent
+                        )
+                    )
+                }
+            }
+        }
+
+        // 4. Dynamic Categories & Preset Packs
+        item {
+            SettingsSectionCard(title = "分类体系与预设包") {
+                Text(
+                    text = "可一键切换预设分类包、自由新建/编辑/停用/删除任意分类。自定义描述与关键词会同时参与离线打分与云端 4×4 拼图提示词。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.muted
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CategoryPresetPack.entries.forEach { pack ->
+                        val selected = settings.activePresetPackId == pack.id
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onApplyPresetPack(pack) },
+                            label = { Text(pack.displayName) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = colors.softSurface,
+                                labelColor = colors.ink,
+                                selectedContainerColor = colors.accentSoft,
+                                selectedLabelColor = colors.accent
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = colors.border,
+                                selectedBorderColor = colors.accent
+                            )
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = colors.border)
+
+                val grouped = remember(categories) { categories.groupBy { it.mainCategory } }
+                grouped.forEach { (main, subs) ->
+                    val isExpanded = expandedMain == main
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { expandedMain = if (isExpanded) null else main }
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = "$main (${subs.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                    contentDescription = null,
+                                    tint = colors.muted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { renamingMain = main }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = "重命名大类", tint = colors.muted, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(onClick = { addingToMain = main }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Outlined.Add, contentDescription = "新增子类", tint = colors.accent, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+
+                        if (isExpanded) {
+                            subs.forEach { rule ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 8.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = rule.subCategory,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (rule.isEnabled) colors.ink else colors.muted
+                                        )
+                                        val subMeta = rule.description.ifBlank { rule.keywordsCsv.ifBlank { "（无关键词）" } }
+                                        Text(
+                                            text = subMeta,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.muted,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(onClick = { editingRule = rule }, modifier = Modifier.size(34.dp)) {
+                                        Icon(Icons.Outlined.Edit, contentDescription = "编辑", tint = colors.muted, modifier = Modifier.size(17.dp))
+                                    }
+                                    IconButton(onClick = { onDeleteCategory(rule) }, modifier = Modifier.size(34.dp)) {
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除", tint = colors.danger, modifier = Modifier.size(17.dp))
+                                    }
+                                    Switch(
+                                        checked = rule.isEnabled,
+                                        onCheckedChange = { onToggleCategoryEnabled(rule, it) },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = colors.onAccent,
+                                            checkedTrackColor = colors.accent
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenCreateCategory,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, tint = colors.ink, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("新建分类", color = colors.ink)
+                    }
+                    Button(
+                        onClick = onReclassifyLocally,
+                        enabled = !isScanning,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                        modifier = Modifier.weight(1.2f)
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("立即本地重匹配")
+                    }
+                }
+            }
+        }
+
+        // 5. Permissions
         item {
             SettingsSectionCard(title = "存储与相册权限") {
                 PermissionRow(
@@ -119,9 +464,9 @@ fun SettingsScreen(
                     actionLabel = "去授权",
                     onClick = onRequestReadPermission
                 )
-                HorizontalDivider()
+                HorizontalDivider(color = colors.border)
                 PermissionRow(
-                    title = "所有文件访问权限（同步系统相册/撤销/清理重复必需）",
+                    title = "所有文件访问权限（同步系统相册 / 撤销 / 清理重复必需）",
                     granted = hasAllFilesAccess,
                     actionLabel = "去开启",
                     onClick = onRequestAllFilesAccess
@@ -129,17 +474,16 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Scan Scope & Background Worker Card
+        // 6. Scan Scope & Background Worker
         item {
-            SettingsSectionCard(title = "扫描目录与增量任务") {
+            SettingsSectionCard(title = "扫描目录与后台任务") {
                 SwitchRow("扫描 DCIM（相机与系统截屏）", settings.scanDcim) { onSetScanRoot("DCIM", it) }
                 SwitchRow("扫描 Pictures（小红书/微信/修图等）", settings.scanPictures) { onSetScanRoot("Pictures", it) }
                 SwitchRow("扫描 Download/MiShare（小米互传）", settings.scanMiShare) { onSetScanRoot("Download/MiShare", it) }
-                SwitchRow("自动跳过隐藏/缓存/回收站目录 (.globalTrash, .thumbnails 等)", settings.skipHiddenAndCache) {
+                SwitchRow("自动跳过隐藏/缓存/回收站目录", settings.skipHiddenAndCache) {
                     onSetSkipHidden(it)
                 }
 
-                // Custom directory input
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -150,18 +494,26 @@ fun SettingsScreen(
                         onValueChange = { customDirInput = it },
                         label = { Text("自定义相对目录（如 Download/WeChat）") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.accent,
+                            unfocusedBorderColor = colors.border,
+                            focusedTextColor = colors.ink,
+                            unfocusedTextColor = colors.ink
+                        ),
                         modifier = Modifier.weight(1f)
                     )
-                    FilledTonalButton(
+                    OutlinedButton(
                         onClick = {
                             if (customDirInput.isNotBlank()) {
                                 onAddCustomScanDir(customDirInput)
                                 customDirInput = ""
                             }
-                        }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.border)
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("添加")
+                        Text("添加", color = colors.ink)
                     }
                 }
 
@@ -173,257 +525,40 @@ fun SettingsScreen(
                                 onClick = { onRemoveCustomScanDir(dir) },
                                 label = { Text(dir) },
                                 trailingIcon = {
-                                    Icon(Icons.Default.Close, contentDescription = "移除", modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Outlined.Close, contentDescription = "移除", modifier = Modifier.size(16.dp))
                                 }
                             )
                         }
                     }
                 }
 
-                HorizontalDivider()
+                HorizontalDivider(color = colors.border)
                 SwitchRow(
-                    label = "充电且连接 Wi-Fi 时后台自动增量扫描（仅处理新增图片）",
+                    label = "充电且连接 Wi-Fi 时后台自动增量扫描",
                     checked = settings.autoBackgroundScanEnabled,
                     onCheckedChange = onSetAutoBackgroundScan
                 )
-                OutlinedButton(onClick = onForceFullScan, enabled = !isScanning) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("全量重新分析全部照片")
-                }
-            }
-        }
-
-        // 3. Privacy Shield Card
-        item {
-            SettingsSectionCard(title = "隐私保护盾") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                OutlinedButton(
+                    onClick = onForceFullScan,
+                    enabled = !isScanning,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.border)
                 ) {
-                    Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("敏感图片永不上传云端（默认开启）", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = "自动识别身份证、证件照、证书、简历、银行卡与个人凭证，强制标记为仅本地处理。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = settings.privacyShieldEnabled,
-                        onCheckedChange = onSetPrivacyShield
-                    )
-                }
-            }
-        }
-
-        // 4. Editable Category & Keywords Management
-        item {
-            SettingsSectionCard(title = "分类体系与关键词管理（8大类 · 可自定义）") {
-                Text(
-                    text = "可随时新增子类或修改触发关键词，修改后点击下方按钮即可基于本地已识别的 OCR 文字瞬间重分类（0 Token）。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                val grouped = remember(categories) { categories.groupBy { it.mainCategory } }
-                grouped.forEach { (main, subs) ->
-                    val isExpanded = expandedMain == main
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(
-                                onClick = { expandedMain = if (isExpanded) null else main }
-                            ) {
-                                Text(
-                                    text = "$main (${subs.size} 个子类)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Icon(
-                                    if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null
-                                )
-                            }
-                            TextButton(onClick = { addingToMain = main }) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("新增子类")
-                            }
-                        }
-
-                        if (isExpanded) {
-                            subs.forEach { rule ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 12.dp, bottom = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(rule.subCategory, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                        Text(
-                                            text = "关键词：${rule.keywordsCsv.ifBlank { "（无）" }}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    IconButton(onClick = { editingRule = rule }) {
-                                        Icon(Icons.Default.Edit, contentDescription = "编辑", modifier = Modifier.size(18.dp))
-                                    }
-                                    if (rule.isUserCustom) {
-                                        IconButton(onClick = { onDeleteCustomCategory(rule) }) {
-                                            Icon(Icons.Default.Delete, contentDescription = "删除", modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
-                    }
-                }
-
-                Spacer(Modifier.height(4.dp))
-                Button(onClick = onReclassifyLocally, enabled = !isScanning) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, tint = colors.ink, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("按最新规则立即本地重分类")
+                    Text("全量重新分析全部照片", color = colors.ink)
                 }
             }
         }
 
-        // 5. Optional Layer-3 Cloud 4x4 Contact-Sheet Fallback
+        // 7. Sync History & One-Click Undo
         item {
-            SettingsSectionCard(title = "云端 4×4 拼图兜底（可选，默认关闭）") {
-                SwitchRow(
-                    label = "启用云端视觉模型兜底（16张低置信度非隐私图拼为1张图，大幅省 Token）",
-                    checked = settings.cloudConfig.enabled,
-                    onCheckedChange = { enabled ->
-                        onUpdateCloudConfig(
-                            settings.cloudConfig.copy(
-                                enabled = enabled,
-                                baseUrl = cloudBaseUrl,
-                                apiKey = cloudApiKey,
-                                model = cloudModel,
-                                confidenceThreshold = cloudThreshold
-                            )
-                        )
-                    }
-                )
-
-                Text("一键填入预设服务商", style = MaterialTheme.typography.labelMedium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    CloudProviderPreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = settings.cloudConfig.presetId == preset.id,
-                            onClick = {
-                                cloudBaseUrl = preset.defaultBaseUrl
-                                cloudModel = preset.defaultModel
-                                onUpdateCloudConfig(
-                                    settings.cloudConfig.copy(
-                                        presetId = preset.id,
-                                        baseUrl = preset.defaultBaseUrl,
-                                        model = preset.defaultModel,
-                                        apiKey = cloudApiKey,
-                                        confidenceThreshold = cloudThreshold
-                                    )
-                                )
-                            },
-                            label = { Text(preset.displayName) }
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = cloudBaseUrl,
-                    onValueChange = { cloudBaseUrl = it },
-                    label = { Text("OpenAI 兼容 Base URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = cloudModel,
-                    onValueChange = { cloudModel = it },
-                    label = { Text("视觉模型名称 (Model)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = cloudApiKey,
-                    onValueChange = { cloudApiKey = it },
-                    label = { Text("API Key（仅保存在本机 DataStore）") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Column {
-                    Text(
-                        text = "触发云端兜底的置信度阈值：${(cloudThreshold * 100).toInt()}%（低于此值的非隐私照片将进入拼图批次）",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Slider(
-                        value = cloudThreshold,
-                        onValueChange = { cloudThreshold = it },
-                        valueRange = 0.30f..0.85f
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            onUpdateCloudConfig(
-                                settings.cloudConfig.copy(
-                                    baseUrl = cloudBaseUrl.trim(),
-                                    apiKey = cloudApiKey.trim(),
-                                    model = cloudModel.trim(),
-                                    confidenceThreshold = cloudThreshold
-                                )
-                            )
-                        }
-                    ) {
-                        Text("保存云端配置")
-                    }
-                    Button(
-                        onClick = {
-                            onUpdateCloudConfig(
-                                settings.cloudConfig.copy(
-                                    enabled = true,
-                                    baseUrl = cloudBaseUrl.trim(),
-                                    apiKey = cloudApiKey.trim(),
-                                    model = cloudModel.trim(),
-                                    confidenceThreshold = cloudThreshold
-                                )
-                            )
-                            onRunCloudFallback()
-                        },
-                        enabled = !isScanning && cloudApiKey.isNotBlank()
-                    ) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("立即云端精修 ($cloudCandidateCount 张)")
-                    }
-                }
-            }
-        }
-
-        // 6. Sync History & One-Click Undo
-        item {
-            SettingsSectionCard(title = "系统相册同步历史（支持一键撤销）") {
+            SettingsSectionCard(title = "系统相册同步历史（一键撤销）") {
                 if (syncBatches.isEmpty()) {
                     Text(
-                        text = "暂无同步记录。你在相册分类页点击「一键同步到系统相册」后，每次移动都会记录在此并可随时一键还原。",
+                        text = "暂无同步记录。在相册页点击「同步系统相册」后，每次移动都会记录在此并支持随时一键还原。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = colors.muted
                     )
                 } else {
                     val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA) }
@@ -436,65 +571,82 @@ fun SettingsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "${fmt.format(Date(batch.timestampMs))} · 移动 ${batch.itemCount} 张",
-                                    style = MaterialTheme.typography.bodyMedium
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.ink
                                 )
                                 Text(
                                     text = if (batch.isReverted) "已撤销并恢复原路径" else "批次号：${batch.batchId}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.muted
                                 )
                             }
                             if (!batch.isReverted) {
-                                OutlinedButton(onClick = { onUndoBatch(batch.batchId) }) {
-                                    Icon(Icons.Default.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                                OutlinedButton(
+                                    onClick = { onUndoBatch(batch.batchId) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, colors.border)
+                                ) {
+                                    Icon(Icons.Outlined.Undo, contentDescription = null, tint = colors.ink, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("撤销")
+                                    Text("撤销", color = colors.ink)
                                 }
                             }
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                        HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
                     }
                 }
             }
         }
 
-        item { Spacer(Modifier.height(24.dp)) }
+        item { Spacer(Modifier.height(12.dp)) }
     }
 
-    // Edit existing subcategory dialog
+    // Edit existing subcategory rule dialog
     editingRule?.let { rule ->
         var nameDraft by remember(rule.id) { mutableStateOf(rule.subCategory) }
+        var descDraft by remember(rule.id) { mutableStateOf(rule.description) }
         var kwDraft by remember(rule.id) { mutableStateOf(rule.keywordsCsv) }
         AlertDialog(
             onDismissRequest = { editingRule = null },
-            title = { Text("编辑子类规则（${rule.mainCategory}）") },
+            containerColor = colors.card,
+            title = { Text("编辑分类规则（${rule.mainCategory}）", color = colors.ink) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = nameDraft,
                         onValueChange = { nameDraft = it },
-                        label = { Text("子类名称") },
+                        label = { Text("子分类名称") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = descDraft,
+                        onValueChange = { descDraft = it },
+                        label = { Text("一句话描述（同步用于 AI 提示词）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = kwDraft,
                         onValueChange = { kwDraft = it },
-                        label = { Text("触发关键词（用英文或中文逗号分隔）") },
-                        minLines = 3,
-                        maxLines = 6,
+                        label = { Text("触发关键词（逗号或顿号分隔）") },
+                        minLines = 2,
+                        maxLines = 5,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    onUpdateCategoryRule(rule, nameDraft, kwDraft)
-                    editingRule = null
-                }) { Text("保存") }
+                Button(
+                    onClick = {
+                        onUpdateCategoryRule(rule, nameDraft, kwDraft, descDraft)
+                        editingRule = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)
+                ) { Text("保存") }
             },
             dismissButton = {
-                TextButton(onClick = { editingRule = null }) { Text("取消") }
+                TextButton(onClick = { editingRule = null }) { Text("取消", color = colors.muted) }
             }
         )
     }
@@ -502,24 +654,33 @@ fun SettingsScreen(
     // Add new subcategory dialog
     addingToMain?.let { main ->
         var subName by remember(main) { mutableStateOf("") }
+        var descDraft by remember(main) { mutableStateOf("") }
         var kwDraft by remember(main) { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { addingToMain = null },
-            title = { Text("在「$main」下新增子类") },
+            containerColor = colors.card,
+            title = { Text("在「$main」下新增子分类", color = colors.ink) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = subName,
                         onValueChange = { subName = it },
-                        label = { Text("新子类名称") },
+                        label = { Text("子分类名称") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = descDraft,
+                        onValueChange = { descDraft = it },
+                        label = { Text("一句话描述") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = kwDraft,
                         onValueChange = { kwDraft = it },
-                        label = { Text("触发关键词（逗号分隔）") },
-                        minLines = 3,
+                        label = { Text("关键词（逗号或顿号分隔）") },
+                        minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -528,13 +689,46 @@ fun SettingsScreen(
                 Button(
                     enabled = subName.isNotBlank(),
                     onClick = {
-                        onAddSubCategory(main, subName, kwDraft)
+                        onAddSubCategory(main, subName, kwDraft, descDraft)
                         addingToMain = null
-                    }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)
                 ) { Text("添加") }
             },
             dismissButton = {
-                TextButton(onClick = { addingToMain = null }) { Text("取消") }
+                TextButton(onClick = { addingToMain = null }) { Text("取消", color = colors.muted) }
+            }
+        )
+    }
+
+    // Rename main category dialog
+    renamingMain?.let { oldMain ->
+        var newName by remember(oldMain) { mutableStateOf(oldMain) }
+        AlertDialog(
+            onDismissRequest = { renamingMain = null },
+            containerColor = colors.card,
+            title = { Text("重命名一级相册分类", color = colors.ink) },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("新分类名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = newName.isNotBlank() && newName.trim() != oldMain,
+                    onClick = {
+                        onRenameMainCategory(oldMain, newName.trim())
+                        renamingMain = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent)
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingMain = null }) { Text("取消", color = colors.muted) }
             }
         )
     }
@@ -545,16 +739,18 @@ private fun SettingsSectionCard(
     title: String,
     content: @Composable () -> Unit
 ) {
-    Card(
+    val colors = EditorialTheme.colors
+    Surface(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = colors.ink)
             content()
         }
     }
@@ -566,6 +762,7 @@ private fun SwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val colors = EditorialTheme.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -574,11 +771,19 @@ private fun SwitchRow(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
+            color = colors.ink,
             modifier = Modifier
                 .weight(1f)
                 .padding(end = 12.dp)
         )
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = colors.onAccent,
+                checkedTrackColor = colors.accent
+            )
+        )
     }
 }
 
@@ -589,21 +794,28 @@ private fun PermissionRow(
     actionLabel: String,
     onClick: () -> Unit
 ) {
+    val colors = EditorialTheme.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium)
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
             Text(
                 text = if (granted) "已授权" else "未授权",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                style = MaterialTheme.typography.labelSmall,
+                color = if (granted) colors.success else colors.danger
             )
         }
         if (!granted) {
-            FilledTonalButton(onClick = onClick) { Text(actionLabel) }
+            OutlinedButton(
+                onClick = onClick,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, colors.accent)
+            ) {
+                Text(actionLabel, color = colors.accent)
+            }
         }
     }
 }
