@@ -10,6 +10,15 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional existing GitHub release tag (e.g. v1.1.0) to attach the built APK to"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   build-and-test:
@@ -34,6 +43,28 @@ jobs:
 
       - name: Assemble debug APK
         run: ./gradlew assembleDebug
+
+      - name: Attach APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_RELEASE_TAG" ]; then
+            TAG="$INPUT_RELEASE_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+          if [ "$EVENT_NAME" = "push" ] && ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG does not exist yet; skipping asset upload on tag push."
+            exit 0
+          fi
+          APK_ASSET="${RUNNER_TEMP}/PhotoOrganizer-${TAG}-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$APK_ASSET"
+          gh release upload "$TAG" "$APK_ASSET" --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
