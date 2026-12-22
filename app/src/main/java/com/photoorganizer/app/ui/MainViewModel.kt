@@ -3,6 +3,7 @@ package com.photoorganizer.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.photoorganizer.app.BuildConfig
 import com.photoorganizer.app.PhotoOrganizerApp
 import com.photoorganizer.app.data.db.CategoryDefinitionEntity
 import com.photoorganizer.app.data.db.PhotoEntity
@@ -12,6 +13,7 @@ import com.photoorganizer.app.data.prefs.AppSettings
 import com.photoorganizer.app.domain.classifier.CategoryPresetPack
 import com.photoorganizer.app.domain.classifier.CategoryTaxonomyHelper
 import com.photoorganizer.app.domain.classifier.CjkTokenizer
+import com.photoorganizer.app.domain.classifier.DynamicSubTagAggregator
 import com.photoorganizer.app.domain.cloud.CloudClusterProposal
 import com.photoorganizer.app.domain.cloud.CloudConfig
 import com.photoorganizer.app.domain.cloud.CloudConnectionTestResult
@@ -22,6 +24,8 @@ import com.photoorganizer.app.domain.dedup.SimilarityGrouper
 import com.photoorganizer.app.domain.scanner.IncrementalScanWorker
 import com.photoorganizer.app.domain.scanner.ScanProgress
 import com.photoorganizer.app.domain.triage.TriageEngine
+import com.photoorganizer.app.domain.update.ReleaseInfo
+import com.photoorganizer.app.domain.update.UpdateCheckResult
 import com.photoorganizer.app.ui.theme.AppThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -54,6 +58,14 @@ sealed interface ConnectionTestUiState {
     data object Idle : ConnectionTestUiState
     data object Testing : ConnectionTestUiState
     data class Completed(val result: CloudConnectionTestResult) : ConnectionTestUiState
+}
+
+sealed interface UpdateCheckUiState {
+    data object Idle : UpdateCheckUiState
+    data object Checking : UpdateCheckUiState
+    data class UpToDate(val latestTag: String) : UpdateCheckUiState
+    data class UpdateAvailable(val currentVersion: String, val release: ReleaseInfo) : UpdateCheckUiState
+    data class Error(val message: String) : UpdateCheckUiState
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -93,6 +105,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     val pendingSyncCount: StateFlow<Int> = photoDao.observePendingSyncCount().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = 0
+    )
+
+    val confirmedPendingSyncCount: StateFlow<Int> = photoDao.observeConfirmedPendingSyncCount().stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = 0
@@ -273,6 +291,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isClusteringProposals = MutableStateFlow(false)
     val isClusteringProposals: StateFlow<Boolean> = _isClusteringProposals.asStateFlow()
 
+    // In-app GitHub update check state
+    private val _updateCheckState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Idle)
+    val updateCheckState: StateFlow<UpdateCheckUiState> = _updateCheckState.asStateFlow()
+
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
@@ -413,6 +435,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun syncConfirmedToSystemAlbums() {
+        viewModelScope.launch {
+            val result = app.syncManager.syncToSystemAlbums(mainCategoryFilter = null, confirmedOnly = true)
+            _snackbarMessage.value = result.message
+        }
+    }
+
     fun undoSync(batchId: String? = null) {
         viewModelScope.launch {
             val result = app.syncManager.undoSyncBatch(batchId)
@@ -432,6 +461,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             photoDao.updateManualCategory(photo.mediaId, newMain, newSub, tokens)
             _snackbarMessage.value = "已归入「$newMain」"
+        }
+    }
+
+    fun updatePhotoSubTag(photo: PhotoEntity, rawSubTag: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cleaned = DynamicSubTagAggregator.sanitizeSubTag(rawSubTag)
+            val tokens = CjkTokenizer.buildSearchTokens(
+                photo.fileName,
+                photo.sourceAppLabel,
+                photo.mainCategory,
+                cleaned,
+                photo.ocrText,
+                photo.imageLabels
+            )
+            photoDao.updateSubTag(photo.mediaId, cleaned, tokens)
+            _snackbarMessage.value = if (cleaned.isNotEmpty()) {
+                "已更新子标签为「$cleaned」"
+            } else {
+                "已清空该照片的子标签"
+            }
+        }
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            if (_updateCheckState.value is UpdateCheckUiState.Checking) return@launch
+            _updateCheckState.value = UpdateCheckUiState.Checking
+            val current = BuildConfig.VERSION_NAME
+            when (val result = app.updateChecker.checkLatestRelease(current)) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    _updateCheckState.value = UpdateCheckUiState.UpdateAvailable(
+                        currentVersion = result.currentVersion,
+                        release = result.release
+                    )
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _updateCheckState.value = UpdateCheckUiState.UpToDate(result.latestTag)
+                    _snackbarMessage.value = "当前已是最新版本 (v$current)"
+                }
+                is UpdateCheckResult.Error -> {
+                    _updateCheckState.value = UpdateCheckUiState.Error(result.message)
+                    _snackbarMessage.value = result.message
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (_updateCheckState.value is UpdateCheckUiState.UpdateAvailable) {
+            _updateCheckState.value = UpdateCheckUiState.Idle
         }
     }
 

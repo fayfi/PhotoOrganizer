@@ -1,5 +1,7 @@
 package com.photoorganizer.app.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,9 +31,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -49,10 +49,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.photoorganizer.app.data.db.PhotoEntity
+import com.photoorganizer.app.domain.classifier.DynamicSubTagAggregator
 import com.photoorganizer.app.ui.components.AiEngineBottomSheet
 import com.photoorganizer.app.ui.components.CreateCategoryBottomSheet
 import com.photoorganizer.app.ui.components.ManageCategoriesBottomSheet
@@ -80,6 +83,7 @@ fun MainScreen(
     onOpenAllFilesAccessSettings: () -> Unit
 ) {
     val colors = EditorialTheme.colors
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
@@ -88,7 +92,7 @@ fun MainScreen(
     val allPhotos by viewModel.allPhotos.collectAsStateWithLifecycle()
     val pendingInboxPhotos by viewModel.pendingInboxPhotos.collectAsStateWithLifecycle()
     val totalCount by viewModel.totalPhotoCount.collectAsStateWithLifecycle()
-    val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
+    val confirmedPendingSyncCount by viewModel.confirmedPendingSyncCount.collectAsStateWithLifecycle()
     val visibleAlbumCards by viewModel.visibleAlbumCards.collectAsStateWithLifecycle()
     val allAlbumCards by viewModel.allMainCategoryCards.collectAsStateWithLifecycle()
     val hiddenEmptyNames by viewModel.hiddenEmptyCategoryNames.collectAsStateWithLifecycle()
@@ -103,6 +107,7 @@ fun MainScreen(
     val connectionTestState by viewModel.connectionTestState.collectAsStateWithLifecycle()
     val aiClusterProposals by viewModel.aiClusterProposals.collectAsStateWithLifecycle()
     val isClusteringProposals by viewModel.isClusteringProposals.collectAsStateWithLifecycle()
+    val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(MainTab.ALBUMS) }
@@ -119,8 +124,11 @@ fun MainScreen(
     val viewingPhoto = remember(viewingPhotoId, allPhotos) {
         viewingPhotoId?.let { id -> allPhotos.firstOrNull { it.mediaId == id } }
     }
-    val hasActiveSyncHistory = remember(syncBatches) {
-        syncBatches.any { !it.isReverted }
+    val viewingPhotoAlbumSubTags = remember(viewingPhoto, allPhotos) {
+        if (viewingPhoto == null) emptyList()
+        else DynamicSubTagAggregator.aggregate(
+            allPhotos.filter { it.mainCategory == viewingPhoto.mainCategory }
+        ).map { it.tag }
     }
 
     LaunchedEffect(snackbarMessage) {
@@ -145,19 +153,32 @@ fun MainScreen(
         showAiEngineSheet = true
     }
 
+    fun openExternalUrl(url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            viewModel.showMessage("无法打开下载链接，请手动访问 GitHub Releases")
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
     ) {
-        val isTablet = maxWidth >= 600.dp
+        val layoutTier = resolveLayoutTier(maxWidth)
+        val showBottomPill = !layoutTier.isTabletLandscape &&
+            !(currentTab == MainTab.ALBUMS && selectedMain != null)
 
         Scaffold(
             containerColor = colors.background,
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = Modifier.padding(bottom = if (!isTablet) 82.dp else 12.dp)
+                    modifier = Modifier.padding(bottom = if (showBottomPill) 82.dp else 12.dp)
                 )
             }
         ) { _ ->
@@ -167,39 +188,12 @@ fun MainScreen(
                     .statusBarsPadding()
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    if (isTablet) {
-                        Row(modifier = Modifier.fillMaxHeight()) {
-                            NavigationRail(
-                                containerColor = colors.card,
-                                contentColor = colors.ink,
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .padding(vertical = 8.dp)
-                            ) {
-                                MainTab.entries.forEach { tab ->
-                                    val selected = currentTab == tab
-                                    NavigationRailItem(
-                                        selected = selected,
-                                        onClick = { currentTab = tab },
-                                        icon = { Icon(tab.icon, contentDescription = tab.label, modifier = Modifier.size(22.dp)) },
-                                        label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
-                                        colors = NavigationRailItemDefaults.colors(
-                                            selectedIconColor = colors.accent,
-                                            selectedTextColor = colors.accent,
-                                            indicatorColor = colors.accentSoft,
-                                            unselectedIconColor = colors.muted,
-                                            unselectedTextColor = colors.muted
-                                        )
-                                    )
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .fillMaxHeight()
-                                    .background(colors.border)
-                            )
-                        }
+                    // Minimalist 62dp warm NavigationRail ONLY on Tablet Landscape (>= 840dp)
+                    if (layoutTier.isTabletLandscape) {
+                        MinimalistWarmNavRail(
+                            currentTab = currentTab,
+                            onSelectTab = { currentTab = it }
+                        )
                     }
 
                     Box(
@@ -209,10 +203,9 @@ fun MainScreen(
                     ) {
                         when (currentTab) {
                             MainTab.ALBUMS -> AlbumsScreen(
-                                isTablet = isTablet,
+                                layoutTier = layoutTier,
                                 visibleCards = visibleAlbumCards,
                                 hiddenEmptyCount = hiddenEmptyNames.size,
-                                categories = categories,
                                 pendingInboxPhotos = pendingInboxPhotos,
                                 aiClusterProposals = aiClusterProposals,
                                 isClusteringProposals = isClusteringProposals,
@@ -221,8 +214,7 @@ fun MainScreen(
                                 selectedPhotos = selectedPhotos,
                                 allPhotos = allPhotos,
                                 totalCount = totalCount,
-                                pendingSyncCount = pendingSyncCount,
-                                hasActiveSyncHistory = hasActiveSyncHistory,
+                                confirmedPendingSyncCount = confirmedPendingSyncCount,
                                 scanProgress = scanProgress,
                                 cloudConfig = settings.cloudConfig,
                                 onOpenAiEngine = { openAiEngine(null) },
@@ -243,14 +235,15 @@ fun MainScreen(
                                 onDismissClusterProposal = viewModel::dismissClusterProposal,
                                 onOpenCreateCategory = { showCreateCategorySheet = true },
                                 onOpenManageCategories = { showManageCategoriesSheet = true },
-                                onSyncAll = { guardAllFilesThen { viewModel.syncToSystemAlbums(null) } },
+                                onSyncConfirmed = { guardAllFilesThen { viewModel.syncConfirmedToSystemAlbums() } },
                                 onSyncCategory = { cat -> guardAllFilesThen { viewModel.syncToSystemAlbums(cat) } },
-                                onUndoLatestSync = { guardAllFilesThen { viewModel.undoSync(null) } },
+                                onRenameMainCategory = viewModel::renameMainCategory,
+                                onDeleteMainCategory = viewModel::deleteMainCategory,
                                 onOpenPhoto = { photo -> viewingPhotoId = photo.mediaId }
                             )
 
                             MainTab.SEARCH -> SearchScreen(
-                                isTablet = isTablet,
+                                layoutTier = layoutTier,
                                 query = searchQuery,
                                 results = searchResults,
                                 totalIndexedCount = totalCount,
@@ -260,7 +253,7 @@ fun MainScreen(
                             )
 
                             MainTab.CLEANUP -> CleanupScreen(
-                                isTablet = isTablet,
+                                layoutTier = layoutTier,
                                 duplicatesState = duplicatesState,
                                 onDeleteSelected = { ids ->
                                     guardAllFilesThen { viewModel.deletePhotosByIds(ids) }
@@ -268,7 +261,7 @@ fun MainScreen(
                             )
 
                             MainTab.SETTINGS -> SettingsScreen(
-                                isTablet = isTablet,
+                                layoutTier = layoutTier,
                                 settings = settings,
                                 categories = categories,
                                 syncBatches = syncBatches,
@@ -276,6 +269,7 @@ fun MainScreen(
                                 hasMediaReadPermission = hasMediaReadPermission,
                                 hasAllFilesAccess = hasAllFilesAccess,
                                 isScanning = scanProgress.isScanning,
+                                updateCheckState = updateCheckState,
                                 onSelectThemeMode = viewModel::setThemeMode,
                                 onOpenAiEngine = { openAiEngine(null) },
                                 onApplyPresetPack = { pack -> viewModel.applyPresetPack(pack, rematchImmediately = true) },
@@ -304,35 +298,52 @@ fun MainScreen(
                                 onRenameMainCategory = viewModel::renameMainCategory,
                                 onAddSubCategory = viewModel::addSubCategory,
                                 onDeleteCategory = viewModel::deleteCategory,
-                                onUndoBatch = { batchId -> guardAllFilesThen { viewModel.undoSync(batchId) } }
+                                onUndoBatch = { batchId -> guardAllFilesThen { viewModel.undoSync(batchId) } },
+                                onCheckForUpdates = viewModel::checkForUpdates,
+                                onDismissUpdateDialog = viewModel::dismissUpdateDialog,
+                                onOpenUpdateDownloadUrl = ::openExternalUrl
                             )
                         }
                     }
                 }
 
-                // Floating translucent pill bottom navigation bar on phone portrait
-                if (!isTablet && !(currentTab == MainTab.ALBUMS && selectedMain != null)) {
+                // Floating translucent pill bottom nav on Phone Portrait (<560dp) & Tablet Portrait (560..839dp)
+                if (showBottomPill) {
                     FloatingPillBottomBar(
                         currentTab = currentTab,
                         onSelectTab = { currentTab = it },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                            .let { base ->
+                                if (layoutTier.isTabletPortrait) {
+                                    base
+                                        .padding(vertical = 14.dp)
+                                        .width(280.dp)
+                                } else {
+                                    base
+                                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                                        .fillMaxWidth()
+                                }
+                            }
                     )
                 }
             }
         }
 
-        // Photo Viewer
+        // Photo Viewer with 1-tap sub-tag editing
         if (viewingPhoto != null) {
             PhotoViewerDialog(
                 photo = viewingPhoto,
                 categories = categories,
-                isTablet = isTablet,
+                albumSubTags = viewingPhotoAlbumSubTags,
+                layoutTier = layoutTier,
                 onDismiss = { viewingPhotoId = null },
                 onReassignCategory = { newMain, newSub ->
                     viewModel.reassignPhotoCategory(viewingPhoto, newMain, newSub)
+                },
+                onUpdateSubTag = { newTag ->
+                    viewModel.updatePhotoSubTag(viewingPhoto, newTag)
                 },
                 onRequestCreateCategory = { showCreateCategorySheet = true },
                 onTogglePrivacy = { viewModel.togglePhotoPrivacy(viewingPhoto) },
@@ -340,13 +351,14 @@ fun MainScreen(
             )
         }
 
-        // Direct-access AI Engine ModalBottomSheet
+        // Direct-access AI Engine ModalBottomSheet (maxWidth 480dp on >= 560dp)
         if (showAiEngineSheet) {
             AiEngineBottomSheet(
                 currentConfig = settings.cloudConfig,
                 privacyShieldEnabled = settings.privacyShieldEnabled,
                 connectionTestState = connectionTestState,
                 hintBanner = aiEngineHintBanner,
+                constrainWidth = layoutTier.isTabletOrLarger,
                 onDismiss = {
                     showAiEngineSheet = false
                     aiEngineHintBanner = null
@@ -357,9 +369,10 @@ fun MainScreen(
             )
         }
 
-        // Create Custom Category ModalBottomSheet
+        // Create Custom Category ModalBottomSheet (maxWidth 480dp on >= 560dp)
         if (showCreateCategorySheet) {
             CreateCategoryBottomSheet(
+                constrainWidth = layoutTier.isTabletOrLarger,
                 onDismiss = { showCreateCategorySheet = false },
                 onCreate = { name, desc, rematch ->
                     viewModel.createCustomCategory(name, desc, rematch)
@@ -374,6 +387,7 @@ fun MainScreen(
                 currentMain = photo.mainCategory,
                 currentSub = photo.subCategory,
                 categories = categories,
+                constrainWidth = layoutTier.isTabletOrLarger,
                 onDismiss = { reassigningPhoto = null },
                 onSelect = { main, sub ->
                     viewModel.reassignPhotoCategory(photo, main, sub)
@@ -391,6 +405,7 @@ fun MainScreen(
             ManageCategoriesBottomSheet(
                 activePresetPackId = settings.activePresetPackId,
                 allCards = allAlbumCards,
+                constrainWidth = layoutTier.isTabletOrLarger,
                 onDismiss = { showManageCategoriesSheet = false },
                 onApplyPresetPack = { pack -> viewModel.applyPresetPack(pack, rematchImmediately = true) },
                 onCreateCategory = { showCreateCategorySheet = true },
@@ -428,6 +443,60 @@ fun MainScreen(
                     Text("暂不开启", color = colors.muted)
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun MinimalistWarmNavRail(
+    currentTab: MainTab,
+    onSelectTab: (MainTab) -> Unit
+) {
+    val colors = EditorialTheme.colors
+    Row(modifier = Modifier.fillMaxHeight()) {
+        Column(
+            modifier = Modifier
+                .width(62.dp)
+                .fillMaxHeight()
+                .background(colors.railSurface)
+                .padding(vertical = 14.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Spacer(Modifier.height(4.dp))
+            MainTab.entries.forEach { tab ->
+                val selected = currentTab == tab
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) colors.accentSoft else Color.Transparent)
+                        .clickable { onSelectTab(tab) }
+                        .padding(vertical = 9.dp)
+                ) {
+                    Icon(
+                        imageVector = tab.icon,
+                        contentDescription = tab.label,
+                        tint = if (selected) colors.accent else colors.muted,
+                        modifier = Modifier.size(21.dp)
+                    )
+                    Text(
+                        text = tab.label,
+                        fontSize = 10.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) colors.accent else colors.muted,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(colors.border)
         )
     }
 }

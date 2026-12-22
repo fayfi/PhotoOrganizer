@@ -30,7 +30,8 @@ data class ClassificationResult(
     val sourceAppPkg: String?,
     val sourceAppLabel: String?,
     val isPrivateLocalOnly: Boolean,
-    val privacyReason: String?
+    val privacyReason: String?,
+    val dynamicSubTag: String = subCategory
 )
 
 /**
@@ -236,6 +237,12 @@ object HybridClassifier {
             shieldEnabled = privacyShieldEnabled
         )
 
+        val dynamicSubTag = OfflineSubTagDeriver.derive(
+            input = input,
+            ruleSignal = ruleSignal,
+            mainCategory = finalRule.mainCategory
+        )
+
         return ClassificationResult(
             mainCategory = finalRule.mainCategory,
             subCategory = finalRule.subCategory,
@@ -245,7 +252,8 @@ object HybridClassifier {
             sourceAppPkg = ruleSignal.sourceAppPkg,
             sourceAppLabel = ruleSignal.sourceAppLabel,
             isPrivateLocalOnly = privacy.isPrivateLocalOnly,
-            privacyReason = privacy.reason
+            privacyReason = privacy.reason,
+            dynamicSubTag = dynamicSubTag
         )
     }
 

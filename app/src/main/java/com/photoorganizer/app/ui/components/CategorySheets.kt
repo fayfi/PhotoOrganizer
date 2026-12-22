@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,6 +65,7 @@ import com.photoorganizer.app.ui.theme.EditorialTheme
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreateCategoryBottomSheet(
+    constrainWidth: Boolean = false,
     onDismiss: () -> Unit,
     onCreate: (name: String, descriptionAndKeywords: String, rematchImmediately: Boolean) -> Unit
 ) {
@@ -86,6 +89,7 @@ fun CreateCategoryBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetMaxWidth = if (constrainWidth) 480.dp else BottomSheetDefaults.SheetMaxWidth,
         containerColor = colors.card,
         contentColor = colors.ink,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -93,6 +97,7 @@ fun CreateCategoryBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .let { if (constrainWidth) it.widthIn(max = 480.dp) else it }
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
                 .imePadding()
@@ -200,6 +205,7 @@ fun QuickCategoryPickerBottomSheet(
     currentMain: String,
     currentSub: String,
     categories: List<CategoryDefinitionEntity>,
+    constrainWidth: Boolean = false,
     onDismiss: () -> Unit,
     onSelect: (mainCategory: String, subCategory: String) -> Unit,
     onRequestCreateCategory: () -> Unit
@@ -213,6 +219,7 @@ fun QuickCategoryPickerBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetMaxWidth = if (constrainWidth) 480.dp else BottomSheetDefaults.SheetMaxWidth,
         containerColor = colors.card,
         contentColor = colors.ink,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -220,6 +227,7 @@ fun QuickCategoryPickerBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .let { if (constrainWidth) it.widthIn(max = 480.dp) else it }
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp),
@@ -339,6 +347,7 @@ fun QuickCategoryPickerBottomSheet(
 fun ManageCategoriesBottomSheet(
     activePresetPackId: String,
     allCards: List<MainCategoryCardModel>,
+    constrainWidth: Boolean = false,
     onDismiss: () -> Unit,
     onApplyPresetPack: (CategoryPresetPack) -> Unit,
     onCreateCategory: () -> Unit,
@@ -353,6 +362,7 @@ fun ManageCategoriesBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetMaxWidth = if (constrainWidth) 480.dp else BottomSheetDefaults.SheetMaxWidth,
         containerColor = colors.card,
         contentColor = colors.ink,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -360,6 +370,7 @@ fun ManageCategoriesBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .let { if (constrainWidth) it.widthIn(max = 480.dp) else it }
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp),

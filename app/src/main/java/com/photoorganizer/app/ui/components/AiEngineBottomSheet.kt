@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,6 +70,7 @@ fun AiEngineBottomSheet(
     privacyShieldEnabled: Boolean,
     connectionTestState: ConnectionTestUiState,
     hintBanner: String? = null,
+    constrainWidth: Boolean = false,
     onDismiss: () -> Unit,
     onPrivacyShieldChange: (Boolean) -> Unit,
     onSaveConfig: (CloudConfig) -> Unit,
@@ -95,6 +98,7 @@ fun AiEngineBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetMaxWidth = if (constrainWidth) 480.dp else BottomSheetDefaults.SheetMaxWidth,
         containerColor = colors.card,
         contentColor = colors.ink,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -102,6 +106,7 @@ fun AiEngineBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .let { if (constrainWidth) it.widthIn(max = 480.dp) else it }
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding()

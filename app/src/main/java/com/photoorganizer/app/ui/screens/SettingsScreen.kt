@@ -17,9 +17,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -30,11 +33,13 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -62,10 +67,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.photoorganizer.app.BuildConfig
 import com.photoorganizer.app.data.db.CategoryDefinitionEntity
 import com.photoorganizer.app.data.db.SyncBatchSummary
 import com.photoorganizer.app.data.prefs.AppSettings
 import com.photoorganizer.app.domain.classifier.CategoryPresetPack
+import com.photoorganizer.app.ui.UpdateCheckUiState
+import com.photoorganizer.app.ui.WindowLayoutTier
 import com.photoorganizer.app.ui.theme.AppThemeMode
 import com.photoorganizer.app.ui.theme.EditorialTheme
 import java.text.SimpleDateFormat
@@ -75,7 +83,7 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
-    isTablet: Boolean,
+    layoutTier: WindowLayoutTier,
     settings: AppSettings,
     categories: List<CategoryDefinitionEntity>,
     syncBatches: List<SyncBatchSummary>,
@@ -83,6 +91,7 @@ fun SettingsScreen(
     hasMediaReadPermission: Boolean,
     hasAllFilesAccess: Boolean,
     isScanning: Boolean,
+    updateCheckState: UpdateCheckUiState,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onOpenAiEngine: () -> Unit,
     onApplyPresetPack: (CategoryPresetPack) -> Unit,
@@ -103,7 +112,10 @@ fun SettingsScreen(
     onRenameMainCategory: (String, String) -> Unit,
     onAddSubCategory: (String, String, String, String) -> Unit,
     onDeleteCategory: (CategoryDefinitionEntity) -> Unit,
-    onUndoBatch: (String) -> Unit
+    onUndoBatch: (String) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDismissUpdateDialog: () -> Unit,
+    onOpenUpdateDownloadUrl: (String) -> Unit
 ) {
     val colors = EditorialTheme.colors
     var customDirInput by remember { mutableStateOf("") }
@@ -112,18 +124,24 @@ fun SettingsScreen(
     var renamingMain by remember { mutableStateOf<String?>(null) }
     var expandedMain by remember { mutableStateOf<String?>(null) }
 
-    LazyColumn(
-        contentPadding = PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
-            top = 14.dp,
-            bottom = if (isTablet) 32.dp else 108.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.background)
+            .background(colors.background),
+        contentAlignment = Alignment.TopCenter
     ) {
+        LazyColumn(
+            contentPadding = PaddingValues(
+                start = 18.dp,
+                end = 18.dp,
+                top = 14.dp,
+                bottom = if (layoutTier.isTabletLandscape) 32.dp else 108.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .let { if (layoutTier.isTabletLandscape) it.widthIn(max = 760.dp) else it }
+        ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("设置", style = MaterialTheme.typography.headlineSmall, color = colors.ink)
@@ -598,7 +616,140 @@ fun SettingsScreen(
             }
         }
 
+        // 8. App Version & In-App GitHub Update Checker
+        item {
+            SettingsSectionCard(title = "检查更新") {
+                val isChecking = updateCheckState is UpdateCheckUiState.Checking
+                val statusSubtitle = when (updateCheckState) {
+                    UpdateCheckUiState.Idle -> "当前版本 v${BuildConfig.VERSION_NAME} · 从 GitHub Releases 检查新版 APK"
+                    UpdateCheckUiState.Checking -> "正在连接 GitHub Releases 检查最新版本..."
+                    is UpdateCheckUiState.UpToDate -> "已是最新版本（${updateCheckState.latestTag}）"
+                    is UpdateCheckUiState.UpdateAvailable -> "发现新版本 ${updateCheckState.release.tagName}，可前往下载更新"
+                    is UpdateCheckUiState.Error -> updateCheckState.message
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SystemUpdate,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "拾光分类 v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.ink
+                        )
+                        Text(
+                            text = statusSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when (updateCheckState) {
+                                is UpdateCheckUiState.UpToDate -> colors.success
+                                is UpdateCheckUiState.Error -> colors.danger
+                                is UpdateCheckUiState.UpdateAvailable -> colors.accent
+                                else -> colors.muted
+                            }
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onCheckForUpdates,
+                        enabled = !isChecking,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, colors.border)
+                    ) {
+                        if (isChecking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.accent
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("检查中", color = colors.muted)
+                        } else {
+                            Text("检查更新", color = colors.ink)
+                        }
+                    }
+                }
+            }
+        }
+
         item { Spacer(Modifier.height(12.dp)) }
+        }
+    }
+
+    // In-App GitHub Update Available Dialog
+    val availableUpdate = updateCheckState as? UpdateCheckUiState.UpdateAvailable
+    if (availableUpdate != null) {
+        val release = availableUpdate.release
+        AlertDialog(
+            onDismissRequest = onDismissUpdateDialog,
+            containerColor = colors.card,
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("发现新版本 ${release.tagName}", color = colors.ink)
+                    Text(
+                        text = "当前版本 v${availableUpdate.currentVersion} → ${release.tagName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.accent
+                    )
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (release.releaseName.isNotBlank() && release.releaseName != release.tagName) {
+                        Text(
+                            text = release.releaseName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.ink
+                        )
+                    }
+                    Surface(
+                        color = colors.softSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = release.changelog.ifBlank { "包含功能优化与体验改进，欢迎下载安装最新版本。" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.ink,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onOpenUpdateDownloadUrl(release.downloadUrl)
+                        onDismissUpdateDialog()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent
+                    )
+                ) {
+                    Text("前往下载更新")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissUpdateDialog) {
+                    Text("稍后再说", color = colors.muted)
+                }
+            }
+        )
     }
 
     // Edit existing subcategory rule dialog

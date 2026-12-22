@@ -26,8 +26,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -35,8 +37,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,16 +62,20 @@ import com.photoorganizer.app.data.db.CategoryDefinitionEntity
 import com.photoorganizer.app.data.db.PhotoEntity
 import com.photoorganizer.app.data.db.SyncStatus
 import com.photoorganizer.app.domain.triage.TriageEngine
+import com.photoorganizer.app.ui.WindowLayoutTier
 import com.photoorganizer.app.ui.theme.EditorialTheme
 import java.io.File
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PhotoViewerDialog(
     photo: PhotoEntity,
     categories: List<CategoryDefinitionEntity>,
-    isTablet: Boolean,
+    albumSubTags: List<String>,
+    layoutTier: WindowLayoutTier,
     onDismiss: () -> Unit,
     onReassignCategory: (String, String) -> Unit,
+    onUpdateSubTag: (String) -> Unit,
     onRequestCreateCategory: () -> Unit,
     onTogglePrivacy: () -> Unit,
     onCopiedText: (String) -> Unit
@@ -74,6 +83,9 @@ fun PhotoViewerDialog(
     val colors = EditorialTheme.colors
     val clipboard = LocalClipboardManager.current
     var showCategoryPicker by remember { mutableStateOf(false) }
+    var showSubTagDialog by remember { mutableStateOf(false) }
+    val isLandscapeSplit = layoutTier.isTabletLandscape
+    val isTabletOrLarger = layoutTier.isTabletOrLarger
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -82,11 +94,11 @@ fun PhotoViewerDialog(
         Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(if (isTablet) 24.dp else 0.dp),
-            shape = RoundedCornerShape(if (isTablet) 22.dp else 0.dp),
+                .padding(if (isTabletOrLarger) 24.dp else 0.dp),
+            shape = RoundedCornerShape(if (isTabletOrLarger) 22.dp else 0.dp),
             color = colors.card
         ) {
-            if (isTablet) {
+            if (isLandscapeSplit) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     Box(
                         modifier = Modifier
@@ -118,6 +130,7 @@ fun PhotoViewerDialog(
                         PhotoInfoPanelContent(
                             photo = photo,
                             onEditCategory = { showCategoryPicker = true },
+                            onEditSubTag = { showSubTagDialog = true },
                             onTogglePrivacy = onTogglePrivacy,
                             onCopyOcr = {
                                 clipboard.setText(AnnotatedString(photo.ocrText))
@@ -158,6 +171,7 @@ fun PhotoViewerDialog(
                         PhotoInfoPanelContent(
                             photo = photo,
                             onEditCategory = { showCategoryPicker = true },
+                            onEditSubTag = { showSubTagDialog = true },
                             onTogglePrivacy = onTogglePrivacy,
                             onCopyOcr = {
                                 clipboard.setText(AnnotatedString(photo.ocrText))
@@ -176,6 +190,7 @@ fun PhotoViewerDialog(
             currentMain = photo.mainCategory,
             currentSub = photo.subCategory,
             categories = categories,
+            constrainWidth = isTabletOrLarger,
             onDismiss = { showCategoryPicker = false },
             onSelect = { main, sub ->
                 showCategoryPicker = false
@@ -184,6 +199,84 @@ fun PhotoViewerDialog(
             onRequestCreateCategory = {
                 showCategoryPicker = false
                 onRequestCreateCategory()
+            }
+        )
+    }
+
+    if (showSubTagDialog) {
+        var tagDraft by remember(photo.mediaId, photo.subCategory) {
+            mutableStateOf(photo.subCategory.takeIf { it != photo.mainCategory }.orEmpty())
+        }
+        val suggestions = remember(albumSubTags, photo.mainCategory) {
+            albumSubTags.filter { it.isNotBlank() && it != photo.mainCategory }.distinct().take(10)
+        }
+        AlertDialog(
+            onDismissRequest = { showSubTagDialog = false },
+            containerColor = colors.card,
+            title = { Text("编辑子标签", color = colors.ink) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "建议使用 2~4 个中文字（如：猫咪特写、抚仙湖路线、客厅配色），保存后将立即同步至相册顶部筛选标签。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted
+                    )
+                    OutlinedTextField(
+                        value = tagDraft,
+                        onValueChange = { tagDraft = it.take(10) },
+                        label = { Text("子标签名称") },
+                        placeholder = { Text("输入自定义子标签或点击下方已有标签") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.accent,
+                            unfocusedBorderColor = colors.border,
+                            focusedTextColor = colors.ink,
+                            unfocusedTextColor = colors.ink,
+                            cursorColor = colors.accent
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (suggestions.isNotEmpty()) {
+                        Text(
+                            text = "本相册已有子标签（点击快速复用）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.muted
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            suggestions.forEach { tag ->
+                                val selected = tagDraft.trim() == tag
+                                EditorialTagPill(
+                                    text = tag,
+                                    highlighted = selected,
+                                    onClick = { tagDraft = tag }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateSubTag(tagDraft)
+                        showSubTagDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent
+                    )
+                ) {
+                    Text("保存标签")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSubTagDialog = false }) {
+                    Text("取消", color = colors.muted)
+                }
             }
         )
     }
@@ -208,12 +301,14 @@ private fun PhotoImageContent(photo: PhotoEntity, modifier: Modifier = Modifier)
 private fun PhotoInfoPanelContent(
     photo: PhotoEntity,
     onEditCategory: () -> Unit,
+    onEditSubTag: () -> Unit,
     onTogglePrivacy: () -> Unit,
     onCopyOcr: () -> Unit
 ) {
     val colors = EditorialTheme.colors
     val sourceLabel = TriageEngine.sourceBadgeLabel(photo.classificationSource)
     val confPct = (photo.confidence * 100).toInt()
+    val hasDistinctSubTag = photo.subCategory.isNotBlank() && photo.subCategory != photo.mainCategory
 
     Text(
         text = photo.fileName,
@@ -228,9 +323,11 @@ private fun PhotoInfoPanelContent(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         EditorialTagPill(text = photo.mainCategory, highlighted = true, onClick = onEditCategory)
-        if (photo.subCategory != photo.mainCategory) {
-            EditorialTagPill(text = photo.subCategory, highlighted = false, onClick = onEditCategory)
-        }
+        EditorialTagPill(
+            text = if (hasDistinctSubTag) "#${photo.subCategory} ✎" else "+ 添加子标签",
+            highlighted = false,
+            onClick = onEditSubTag
+        )
         EditorialTagPill(text = "$sourceLabel · $confPct%", highlighted = false)
         EditorialTagPill(
             text = if (photo.syncStatus == SyncStatus.SYNCED) "已同步系统相册" else "虚拟预览",
@@ -246,7 +343,7 @@ private fun PhotoInfoPanelContent(
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Button(
             onClick = onEditCategory,
@@ -258,8 +355,18 @@ private fun PhotoInfoPanelContent(
             modifier = Modifier.weight(1f)
         ) {
             Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("修改分类")
+            Spacer(Modifier.width(5.dp))
+            Text("改分类")
+        }
+        OutlinedButton(
+            onClick = onEditSubTag,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, colors.border),
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(Icons.Outlined.Label, contentDescription = null, tint = colors.ink, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(5.dp))
+            Text("子标签", color = colors.ink)
         }
         OutlinedButton(
             onClick = onTogglePrivacy,
@@ -273,10 +380,11 @@ private fun PhotoInfoPanelContent(
                 tint = if (photo.isPrivateLocalOnly) colors.accent else colors.ink,
                 modifier = Modifier.size(16.dp)
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(4.dp))
             Text(
-                text = if (photo.isPrivateLocalOnly) "已隐私锁定" else "隐私保护",
-                color = if (photo.isPrivateLocalOnly) colors.accent else colors.ink
+                text = if (photo.isPrivateLocalOnly) "已锁定" else "隐私盾",
+                color = if (photo.isPrivateLocalOnly) colors.accent else colors.ink,
+                maxLines = 1
             )
         }
     }

@@ -8,6 +8,7 @@ import com.photoorganizer.app.domain.scanner.IncrementalScanWorker
 import com.photoorganizer.app.domain.scanner.OnDeviceAnalyzer
 import com.photoorganizer.app.domain.scanner.PhotoScanManager
 import com.photoorganizer.app.domain.sync.AlbumSyncManager
+import com.photoorganizer.app.domain.update.GitHubUpdateChecker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +39,8 @@ class PhotoOrganizerApp : Application() {
             database = database
         )
     }
+
+    val updateChecker: GitHubUpdateChecker by lazy { GitHubUpdateChecker() }
 
     override fun onCreate() {
         super.onCreate()

@@ -3,6 +3,7 @@ package com.photoorganizer.app.domain.cloud
 import com.photoorganizer.app.domain.classifier.CategoryRule
 import com.photoorganizer.app.domain.classifier.CategoryTaxonomyHelper
 import com.photoorganizer.app.domain.classifier.DefaultCategories
+import com.photoorganizer.app.domain.classifier.DynamicSubTagAggregator
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -62,21 +63,30 @@ object CloudContactSheetParser {
             val slot = parseSlotNumber(obj) ?: continue
             if (slot !in 1..maxSlots || !seenSlots.add(slot)) continue
 
-            val rawMain = obj.stringField("mainCategory", "main_category", "category", "main")?.trim().orEmpty()
-            val rawSub = obj.stringField("subCategory", "sub_category", "subcategory", "sub")?.trim().orEmpty()
+            val rawMain = obj.stringField("category", "mainCategory", "main_category", "main")?.trim().orEmpty()
+            val rawDynamicSubTag = DynamicSubTagAggregator.sanitizeSubTag(
+                obj.stringField("subTag", "sub_tag", "tag")
+            )
+            val rawLegacySub = obj.stringField("subCategory", "sub_category", "subcategory", "sub")?.trim().orEmpty()
             val conf = obj.floatField("confidence", "score")?.coerceIn(0.1f, 0.99f) ?: 0.86f
             val summary = obj.stringField("reason", "summary", "note")?.trim().orEmpty()
 
-            val matchedRule = validByPair[rawMain to rawSub]
-                ?: validBySub[rawSub]
+            val matchedRule = validByPair[rawMain to rawLegacySub]
+                ?: validBySub[rawLegacySub]
                 ?: defaultSubByMain[rawMain]
                 ?: continue
+
+            val finalSub = if (rawDynamicSubTag.isNotEmpty()) {
+                rawDynamicSubTag
+            } else {
+                matchedRule.subCategory
+            }
 
             results.add(
                 ContactSheetSlotResult(
                     slotNumber = slot,
                     mainCategory = matchedRule.mainCategory,
-                    subCategory = matchedRule.subCategory,
+                    subCategory = finalSub,
                     confidence = conf,
                     summary = summary
                 )
@@ -88,36 +98,36 @@ object CloudContactSheetParser {
 
     /**
      * Builds the system prompt for 4x4 contact-sheet classification, dynamically injecting
-     * user-defined descriptions and keywords so custom categories work seamlessly with cloud AI.
+     * user-defined descriptions and keywords so custom categories work seamlessly with cloud AI,
+     * and instructing the LLM to generate a concise 2-4 Chinese character dynamic subTag for EVERY photo.
      */
     fun buildSystemPrompt(activeRules: List<CategoryRule>): String {
         val enabledRules = CategoryTaxonomyHelper.filterActiveRules(activeRules)
         val grouped = enabledRules.groupBy { it.mainCategory }
         val taxonomyLines = buildString {
-            grouped.entries.forEachIndexed { idx, (main, subs) ->
-                append("${idx + 1}. $main: ")
-                val subDescriptions = subs.joinToString(" / ") { rule ->
-                    val extras = buildList {
-                        if (rule.description.isNotBlank()) add("说明:${rule.description.trim()}")
-                        if (rule.isUserCustom && rule.keywords.isNotEmpty()) {
-                            add("关键词:${rule.keywords.take(6).joinToString("、")}")
-                        }
-                    }
-                    if (extras.isEmpty()) {
-                        rule.subCategory
-                    } else {
-                        "${rule.subCategory}（${extras.joinToString("；")}）"
+            grouped.entries.forEachIndexed { idx, (main, rulesInMain) ->
+                val descriptions = rulesInMain.mapNotNull { it.description.trim().takeIf { d -> d.isNotEmpty() } }.distinct()
+                val keywords = rulesInMain.flatMap { it.keywords }.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                val extras = buildList {
+                    if (descriptions.isNotEmpty()) add("说明:${descriptions.take(3).joinToString("；")}")
+                    if (rulesInMain.any { it.isUserCustom } && keywords.isNotEmpty()) {
+                        add("关键词:${keywords.take(8).joinToString("、")}")
                     }
                 }
-                appendLine(subDescriptions)
+                if (extras.isEmpty()) {
+                    appendLine("${idx + 1}. $main")
+                } else {
+                    appendLine("${idx + 1}. $main（${extras.joinToString("；")}）")
+                }
             }
         }
         return """
 你是一个专业的中文相册分类助手。用户会发给你一张 4x4 拼图（最多 16 张缩略图），每张图的左上角标有编号 #01 到 #16。
-请严格从以下分类体系中为每个可见编号选择最合适的一级大类(mainCategory)和二级子类(subCategory)，并优先参考用户自定义的说明和关键词：
+请严格从以下一级相册分类中为每个可见编号选择最合适的一级分类(category)，优先参考用户自定义的说明和关键词：
 $taxonomyLines
+同时，请结合每张图的实际画面内容或文字，为其生成一个简洁自然的 2~4 个中文字动态子标签(subTag)，无论该图属于预设相册还是用户自定义相册（如「猫咪特写」「抚仙湖路线」「客厅配色」「角色美图」「咖啡拉花」「订单凭证」）。不要照搬一级分类全名。
 仅输出标准 JSON，不要添加额外解释，格式如下：
-{"results":[{"slot":"#01","mainCategory":"一级大类","subCategory":"二级子类","confidence":0.88,"reason":"简短中文理由"}]}
+{"results":[{"slot":"#01","category":"一级相册名称","subTag":"猫咪特写","confidence":0.88,"reason":"简短中文理由"}]}
         """.trimIndent()
     }
 

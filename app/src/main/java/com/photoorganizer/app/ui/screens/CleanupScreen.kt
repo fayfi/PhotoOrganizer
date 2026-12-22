@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,6 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -51,12 +56,13 @@ import com.photoorganizer.app.domain.dedup.DuplicateGroup
 import com.photoorganizer.app.domain.dedup.DuplicateGroupType
 import com.photoorganizer.app.domain.dedup.PhotoSimilarityItem
 import com.photoorganizer.app.ui.DuplicateSummaryState
+import com.photoorganizer.app.ui.WindowLayoutTier
 import com.photoorganizer.app.ui.theme.EditorialTheme
 import java.io.File
 
 @Composable
 fun CleanupScreen(
-    isTablet: Boolean,
+    layoutTier: WindowLayoutTier,
     duplicatesState: DuplicateSummaryState,
     onDeleteSelected: (Set<Long>) -> Unit
 ) {
@@ -83,121 +89,290 @@ fun CleanupScreen(
     }
     val selectedMbText = String.format("%.1f MB", selectedBytes / (1024.0 * 1024.0))
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    fun toggleSelect(mediaId: Long) {
+        selectedDeleteIds = if (mediaId in selectedDeleteIds) {
+            selectedDeleteIds - mediaId
+        } else {
+            selectedDeleteIds + mediaId
+        }
+    }
+
+    if (layoutTier.isTabletLandscape) {
+        var selectedGroupId by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(activeGroups) {
+            if (activeGroups.isNotEmpty() && activeGroups.none { it.groupId == selectedGroupId }) {
+                selectedGroupId = activeGroups.first().groupId
+            } else if (activeGroups.isEmpty()) {
+                selectedGroupId = null
+            }
+        }
+        val selectedGroup = remember(selectedGroupId, activeGroups) {
+            activeGroups.firstOrNull { it.groupId == selectedGroupId } ?: activeGroups.firstOrNull()
+        }
+
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background)
         ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text("重复清理", style = MaterialTheme.typography.headlineSmall, color = colors.ink)
-                Text(
-                    text = "自动保护原图与最清晰照片，安全释放多余空间",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.muted
-                )
-            }
-            Button(
-                onClick = { showConfirmDelete = true },
-                enabled = selectedDeleteIds.isNotEmpty(),
-                shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.danger,
-                    contentColor = Color.White
-                ),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+            // Left Pane: Controls + Duplicate Groups List
+            Column(
+                modifier = Modifier
+                    .width(310.dp)
+                    .fillMaxHeight()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("清理 ${selectedDeleteIds.size} 张 ($selectedMbText)", style = MaterialTheme.typography.labelMedium)
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val md5Selected = selectedTab == DuplicateGroupType.EXACT_MD5
-            FilterChip(
-                selected = md5Selected,
-                onClick = { selectedTab = DuplicateGroupType.EXACT_MD5 },
-                label = { Text("完全重复 MD5 (${duplicatesState.exactGroups.size} 组)") },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = colors.card,
-                    labelColor = colors.ink,
-                    selectedContainerColor = colors.accentSoft,
-                    selectedLabelColor = colors.accent
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = md5Selected,
-                    borderColor = colors.border,
-                    selectedBorderColor = colors.accent
-                )
-            )
-            val dhashSelected = selectedTab == DuplicateGroupType.SIMILAR_DHASH
-            FilterChip(
-                selected = dhashSelected,
-                onClick = { selectedTab = DuplicateGroupType.SIMILAR_DHASH },
-                label = { Text("相似连拍 dHash (${duplicatesState.similarGroups.size} 组)") },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = colors.card,
-                    labelColor = colors.ink,
-                    selectedContainerColor = colors.accentSoft,
-                    selectedLabelColor = colors.accent
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = dhashSelected,
-                    borderColor = colors.border,
-                    selectedBorderColor = colors.accent
-                )
-            )
-        }
-
-        if (activeGroups.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    color = colors.card,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, colors.border)
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("重复清理", style = MaterialTheme.typography.headlineSmall, color = colors.ink)
                     Text(
-                        text = if (selectedTab == DuplicateGroupType.EXACT_MD5) {
-                            "暂未发现完全相同的重复照片"
-                        } else {
-                            "暂未发现相似连拍照片（汉明距离 ≤ 8）"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.muted,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)
+                        text = "自动保护原图与最清晰照片",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted
                     )
                 }
-            }
-        } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = if (isTablet) 24.dp else 108.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(activeGroups, key = { it.groupId }) { group ->
-                    DuplicateGroupCard(
-                        group = group,
-                        selectedIds = selectedDeleteIds,
-                        onToggleSelect = { mediaId ->
-                            selectedDeleteIds = if (mediaId in selectedDeleteIds) {
-                                selectedDeleteIds - mediaId
+
+                Button(
+                    onClick = { showConfirmDelete = true },
+                    enabled = selectedDeleteIds.isNotEmpty(),
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.danger,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("清理 ${selectedDeleteIds.size} 张 ($selectedMbText)", style = MaterialTheme.typography.labelMedium)
+                }
+
+                CleanupModeChips(
+                    selectedTab = selectedTab,
+                    exactCount = duplicatesState.exactGroups.size,
+                    similarCount = duplicatesState.similarGroups.size,
+                    onSelectTab = { selectedTab = it }
+                )
+
+                if (activeGroups.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (selectedTab == DuplicateGroupType.EXACT_MD5) {
+                                "暂未发现完全相同的重复照片"
                             } else {
-                                selectedDeleteIds + mediaId
+                                "暂未发现相似连拍照片"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.muted
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(activeGroups, key = { it.groupId }) { group ->
+                            val isSelected = selectedGroup?.groupId == group.groupId
+                            val markedCount = group.items.count { it.mediaId in selectedDeleteIds }
+                            val firstItem = group.items.firstOrNull()
+                            val thumbModel: Any? = remember(firstItem?.filePath, firstItem?.contentUri) {
+                                firstItem?.let { File(it.filePath).takeIf { f -> f.exists() } ?: it.contentUri }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) colors.accentSoft else colors.card,
+                                border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) colors.accent else colors.border),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { selectedGroupId = group.groupId }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(colors.softSurface)
+                                    ) {
+                                        if (thumbModel != null) {
+                                            AsyncImage(
+                                                model = thumbModel,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (group.type == DuplicateGroupType.EXACT_MD5) {
+                                                "完全一致 · ${group.items.size} 张"
+                                            } else {
+                                                "相似连拍 · ${group.items.size} 张"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.ink
+                                        )
+                                        Text(
+                                            text = "已选待清理 $markedCount 张",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (markedCount > 0) colors.danger else colors.muted
+                                        )
+                                    }
+                                }
                             }
                         }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(colors.border)
+            )
+
+            // Right Pane: Large Side-by-Side Comparison Canvas
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(colors.card)
+                    .padding(20.dp)
+            ) {
+                if (selectedGroup == null) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "暂无可对比的重复照片组",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = if (selectedGroup.type == DuplicateGroupType.EXACT_MD5) {
+                                "完全一致对比 · ${selectedGroup.items.size} 张（点击照片切换保留/清理）"
+                            } else {
+                                "相似连拍对比 · ${selectedGroup.items.size} 张（汉明距离 ≤ ${selectedGroup.maxHammingDistance}）"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.ink
+                        )
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(selectedGroup.items, key = { it.mediaId }) { item ->
+                                LargeComparisonPhotoCard(
+                                    item = item,
+                                    isRecommendedKeep = item.mediaId == selectedGroup.recommendedKeepId,
+                                    keepLabel = if (selectedGroup.type == DuplicateGroupType.EXACT_MD5) "保留原图" else "最清晰",
+                                    isSelectedForDelete = item.mediaId in selectedDeleteIds,
+                                    onClick = { toggleSelect(item.mediaId) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        // Phone Portrait & Tablet Portrait single-pane layout
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("重复清理", style = MaterialTheme.typography.headlineSmall, color = colors.ink)
+                    Text(
+                        text = "自动保护原图与最清晰照片，安全释放多余空间",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted
                     )
+                }
+                Button(
+                    onClick = { showConfirmDelete = true },
+                    enabled = selectedDeleteIds.isNotEmpty(),
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.danger,
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("清理 ${selectedDeleteIds.size} 张 ($selectedMbText)", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            CleanupModeChips(
+                selectedTab = selectedTab,
+                exactCount = duplicatesState.exactGroups.size,
+                similarCount = duplicatesState.similarGroups.size,
+                onSelectTab = { selectedTab = it }
+            )
+
+            if (activeGroups.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        color = colors.card,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, colors.border)
+                    ) {
+                        Text(
+                            text = if (selectedTab == DuplicateGroupType.EXACT_MD5) {
+                                "暂未发现完全相同的重复照片"
+                            } else {
+                                "暂未发现相似连拍照片（汉明距离 ≤ 8）"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 108.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(activeGroups, key = { it.groupId }) { group ->
+                        DuplicateGroupCard(
+                            group = group,
+                            selectedIds = selectedDeleteIds,
+                            onToggleSelect = ::toggleSelect
+                        )
+                    }
                 }
             }
         }
@@ -232,6 +407,156 @@ fun CleanupScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun CleanupModeChips(
+    selectedTab: DuplicateGroupType,
+    exactCount: Int,
+    similarCount: Int,
+    onSelectTab: (DuplicateGroupType) -> Unit
+) {
+    val colors = EditorialTheme.colors
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val md5Selected = selectedTab == DuplicateGroupType.EXACT_MD5
+        FilterChip(
+            selected = md5Selected,
+            onClick = { onSelectTab(DuplicateGroupType.EXACT_MD5) },
+            label = { Text("完全重复 ($exactCount)") },
+            colors = FilterChipDefaults.filterChipColors(
+                containerColor = colors.card,
+                labelColor = colors.ink,
+                selectedContainerColor = colors.accentSoft,
+                selectedLabelColor = colors.accent
+            ),
+            border = FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = md5Selected,
+                borderColor = colors.border,
+                selectedBorderColor = colors.accent
+            )
+        )
+        val dhashSelected = selectedTab == DuplicateGroupType.SIMILAR_DHASH
+        FilterChip(
+            selected = dhashSelected,
+            onClick = { onSelectTab(DuplicateGroupType.SIMILAR_DHASH) },
+            label = { Text("相似连拍 ($similarCount)") },
+            colors = FilterChipDefaults.filterChipColors(
+                containerColor = colors.card,
+                labelColor = colors.ink,
+                selectedContainerColor = colors.accentSoft,
+                selectedLabelColor = colors.accent
+            ),
+            border = FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = dhashSelected,
+                borderColor = colors.border,
+                selectedBorderColor = colors.accent
+            )
+        )
+    }
+}
+
+@Composable
+private fun LargeComparisonPhotoCard(
+    item: PhotoSimilarityItem,
+    isRecommendedKeep: Boolean,
+    keepLabel: String,
+    isSelectedForDelete: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = EditorialTheme.colors
+    val imgModel: Any = remember(item.filePath, item.contentUri) {
+        File(item.filePath).takeIf { it.exists() } ?: item.contentUri
+    }
+    val sizeKb = item.fileSize / 1024
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.background,
+        border = BorderStroke(
+            width = if (isSelectedForDelete) 1.5.dp else 1.dp,
+            color = if (isSelectedForDelete) colors.danger else colors.border
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.15f)
+                    .background(colors.softSurface)
+            ) {
+                AsyncImage(
+                    model = imgModel,
+                    contentDescription = item.fileName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (isRecommendedKeep && !isSelectedForDelete) {
+                    Surface(
+                        color = colors.success.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = keepLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                } else if (isSelectedForDelete) {
+                    Surface(
+                        color = colors.danger.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = "待清理",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (isSelectedForDelete) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = null,
+                    tint = if (isSelectedForDelete) colors.danger else Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(24.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = item.fileName,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${item.width}×${item.height} · $sizeKb KB",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.muted
+                )
+            }
+        }
     }
 }
 

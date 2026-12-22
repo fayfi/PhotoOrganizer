@@ -55,6 +55,9 @@ interface PhotoDao {
     @Query("SELECT COUNT(*) FROM photos WHERE syncStatus = 'VIRTUAL'")
     fun observePendingSyncCount(): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM photos WHERE syncStatus = 'VIRTUAL' AND reviewStatus = 'CONFIRMED'")
+    fun observeConfirmedPendingSyncCount(): Flow<Int>
+
     @Query("SELECT mediaId, filePath, lastAnalyzedModifiedSec FROM photos")
     suspend fun getAllIndexedStamps(): List<IndexedPhotoStamp>
 
@@ -166,6 +169,9 @@ interface PhotoDao {
     @Query("SELECT * FROM photos WHERE syncStatus = 'VIRTUAL' ORDER BY dateTakenMs DESC")
     suspend fun getVirtualPhotos(): List<PhotoEntity>
 
+    @Query("SELECT * FROM photos WHERE syncStatus = 'VIRTUAL' AND reviewStatus = 'CONFIRMED' ORDER BY dateTakenMs DESC")
+    suspend fun getConfirmedVirtualPhotos(): List<PhotoEntity>
+
     @Query("SELECT * FROM photos WHERE syncStatus = 'VIRTUAL' AND mainCategory = :mainCategory ORDER BY dateTakenMs DESC")
     suspend fun getVirtualPhotosForCategory(mainCategory: String): List<PhotoEntity>
 
@@ -188,6 +194,20 @@ interface PhotoDao {
     suspend fun updateManualCategory(
         mediaId: Long,
         mainCategory: String,
+        subCategory: String,
+        searchTokens: String
+    )
+
+    @Query(
+        """
+        UPDATE photos
+        SET subCategory = :subCategory,
+            ocrSearchTokens = :searchTokens
+        WHERE mediaId = :mediaId
+        """
+    )
+    suspend fun updateSubTag(
+        mediaId: Long,
         subCategory: String,
         searchTokens: String
     )

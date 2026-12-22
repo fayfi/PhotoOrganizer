@@ -32,14 +32,17 @@ class AlbumSyncManager(
 ) {
     private val rootAlbumFolderName = "拾光分类"
 
-    suspend fun syncToSystemAlbums(mainCategoryFilter: String? = null): SyncActionResult = withContext(Dispatchers.IO) {
+    suspend fun syncToSystemAlbums(
+        mainCategoryFilter: String? = null,
+        confirmedOnly: Boolean = false
+    ): SyncActionResult = withContext(Dispatchers.IO) {
         val photoDao = database.photoDao()
         val historyDao = database.syncHistoryDao()
 
-        val targets = if (mainCategoryFilter.isNullOrBlank()) {
-            photoDao.getVirtualPhotos()
-        } else {
-            photoDao.getVirtualPhotosForCategory(mainCategoryFilter)
+        val targets = when {
+            !mainCategoryFilter.isNullOrBlank() -> photoDao.getVirtualPhotosForCategory(mainCategoryFilter)
+            confirmedOnly -> photoDao.getConfirmedVirtualPhotos()
+            else -> photoDao.getVirtualPhotos()
         }
 
         if (targets.isEmpty()) {

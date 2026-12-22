@@ -156,7 +156,7 @@ class PhotoScanManager(
                 // Preserve manual categorization if the user already reassigned this photo
                 val keepManual = existingEntity?.classificationSource == ClassificationSource.MANUAL.code
                 val finalMain = if (keepManual) existingEntity!!.mainCategory else classification.mainCategory
-                val finalSub = if (keepManual) existingEntity!!.subCategory else classification.subCategory
+                val finalSub = if (keepManual) existingEntity!!.subCategory else classification.dynamicSubTag
                 val finalConf = if (keepManual) 1.0f else classification.confidence
                 val finalSource = if (keepManual) ClassificationSource.MANUAL.code else classification.source.code
                 val finalReason = if (keepManual) existingEntity!!.classificationReason else classification.reason
@@ -336,7 +336,7 @@ class PhotoScanManager(
                     photo.fileName,
                     result.sourceAppLabel,
                     result.mainCategory,
-                    result.subCategory,
+                    result.dynamicSubTag,
                     photo.ocrText,
                     photo.imageLabels
                 )
@@ -344,7 +344,7 @@ class PhotoScanManager(
                 photoDao.update(
                     photo.copy(
                         mainCategory = result.mainCategory,
-                        subCategory = result.subCategory,
+                        subCategory = result.dynamicSubTag,
                         confidence = result.confidence,
                         classificationSource = result.source.code,
                         classificationReason = result.reason,
