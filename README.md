@@ -3,17 +3,18 @@
 [![Android CI](https://github.com/fayfi/PhotoOrganizer/actions/workflows/android-ci.yml/badge.svg)](https://github.com/fayfi/PhotoOrganizer/actions/workflows/android-ci.yml)
 [![Release](https://img.shields.io/github/v/release/fayfi/PhotoOrganizer)](https://github.com/fayfi/PhotoOrganizer/releases)
 
-面向 Android 手机与平板（含 HyperOS 横竖屏适配）的原生智能相册应用，支持**三套主题切换**、**待整理收件箱与动态非空相册**、**三层混合分类与 AI 自动聚类提议新分类**、**离线中文 OCR 以文搜图**、**重复与相似照片清理**以及**虚拟预览 + 一键同步与撤销**。
+面向 Android 手机与平板（含 REDMI K Pad 8.8" 16:10 横竖屏三区深度适配）的原生智能相册应用，支持**解法 3 纯净画廊**、**AI 动态子标签**、**两层沉浸看图**、**视觉模型防呆配置与真实看图校验**、**离线中文 OCR 以文搜图**、**重复与相似照片清理**、**虚拟预览 + 一键同步与撤销**以及**设置页一键检查 GitHub 更新**。
 
 ---
 
-## v1.1.0 亮点更新
+## v1.2.0 亮点更新
 
-- **三套视觉主题**：内置**宣纸暖白（默认）**、**极简纯白**与**暗夜深色**三套编辑风主题，支持一键即时切换。
-- **方案 C 待整理收件箱 + 动态非空相册**：低置信度或待确认照片自动汇入顶部「待整理收件箱」快速分流；主相册仅动态展示非空分类，告别空相册干扰。
-- **首页直达 AI 引擎配置与连接测试**：首页状态入口一键唤起 AI 引擎配置弹窗，支持快速切换服务商、管理密钥并实时**测试连接**。
-- **自定义分类与 AI 自动聚类提议新分类**：支持预设分类包与自然语言描述创建自定义分类，并支持 AI 对未归类照片自动聚类并提议新分类，一键采纳即刻重排。
-- **完整保留核心效率工具**：持续提供 MD5 / dHash 重复与相似图清理、离线中文 OCR 以文搜图与隐私保护盾。
+- **REDMI K Pad 8.8" 16:10 横竖屏三区深度适配**：全新 `Compact / Medium / Expanded` 三档自适应布局，平板竖屏（~595dp）与横屏（~950dp）自动匹配导航栏、分栏网格与内容阅读宽度。
+- **解法 3 纯净画廊与下拉刷新**：重构首页顶栏为极简纯净画廊布局，原生支持下拉刷新扫描，主视觉聚焦相册墙与顶部待整理收件箱。
+- **AI 动态子标签（去写死）**：取消硬编码子分类，由端侧特征与云端视觉模型动态归纳精准场景子标签，并支持随时手动编辑。
+- **两层沉浸看图体验**：第一层纯看图无文字/卡片遮挡，轻点底部 `ⓘ` 呼出第二层按需详情抽屉，查看分类依据、OCR 文本、子标签与快捷改类操作。
+- **视觉模型防呆配置与真实 16×16 看图校验**：重构 AI 视觉引擎配置面板，内置 4 层参数防呆校验，测试连接直接发送真实 16×16 多模态图片实测视觉能力（拒绝纯文本假通）。
+- **固定正式签名与一键检查更新**：CI 构建全面切换为固定正式签名发布（`PhotoOrganizer-v1.2.0-release.apk`），设置页新增一键检查 GitHub Releases 更新并直达 APK 下载。
 
 ---
 
@@ -60,11 +61,12 @@
 
 ## 下载与安装（Releases）
 
-1. 前往 [**GitHub Releases**](https://github.com/fayfi/PhotoOrganizer/releases) 下载最新版本 APK（例如 `PhotoOrganizer-v1.1.0-debug.apk`）。
+1. 前往 [**GitHub Releases**](https://github.com/fayfi/PhotoOrganizer/releases) 下载最新正式签名 APK（例如 `PhotoOrganizer-v1.2.0-release.apk`），或直接在应用内「设置 → 检查更新」一键检测并下载。
 2. 在 Android 手机或平板上直接点击安装（首次需在系统设置中允许「安装未知应用」），或使用 ADB 安装：
    ```bash
-   adb install -r PhotoOrganizer-v1.1.0-debug.apk
+   adb install -r PhotoOrganizer-v1.2.0-release.apk
    ```
+   > **从 v1.0 / v1.1 Debug 版升级提示**：v1.2.0 起切换为固定正式签名，首次升级需先卸载旧版 Debug APK 再安装；从 v1.2.0 起后续版本均支持无缝覆盖升级。
 3. **权限说明**：
    - 首次扫描仅需授予相册读取权限（Android 13+ 为 `READ_MEDIA_IMAGES`），即可离线完成虚拟分类与以文搜图。
    - 使用「一键同步到系统相册」「撤销同步」或「重复清理」执行真实文件移动/删除时，按应用引导授予「所有文件访问权限」即可。

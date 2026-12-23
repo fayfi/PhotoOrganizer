@@ -52,7 +52,8 @@ jobs:
           set -euo pipefail
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_STORE_PASSWORD" ] && [ -n "$RELEASE_KEY_ALIAS" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
             KEYSTORE_FILE="${RUNNER_TEMP}/photoorganizer-release.jks"
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
+            test -s "$KEYSTORE_FILE"
             echo "has_signing=true" >> "$GITHUB_OUTPUT"
             echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
           else

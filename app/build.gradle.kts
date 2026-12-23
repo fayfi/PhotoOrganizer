@@ -9,7 +9,10 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val signingPropsFile = File("D:/DevTools/keystores/photoorganizer-signing.properties")
+val signingPropsPath: String? = System.getenv("RELEASE_SIGNING_PROPERTIES")
+    ?.takeIf { it.isNotBlank() }
+    ?: (project.findProperty("releaseSigningProperties") as? String)?.takeIf { it.isNotBlank() }
+val signingPropsFile = signingPropsPath?.let(::File) ?: rootProject.file("signing.properties")
 val signingProps = Properties().apply {
     if (signingPropsFile.isFile) {
         signingPropsFile.inputStream().use { load(it) }
