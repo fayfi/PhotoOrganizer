@@ -311,10 +311,7 @@ fun SettingsScreen(
                     Switch(
                         checked = settings.privacyShieldEnabled,
                         onCheckedChange = onSetPrivacyShield,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = colors.onAccent,
-                            checkedTrackColor = colors.accent
-                        )
+                        colors = EditorialTheme.switchColors()
                     )
                 }
             }
@@ -432,10 +429,7 @@ fun SettingsScreen(
                                     Switch(
                                         checked = rule.isEnabled,
                                         onCheckedChange = { onToggleCategoryEnabled(rule, it) },
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = colors.onAccent,
-                                            checkedTrackColor = colors.accent
-                                        )
+                                        colors = EditorialTheme.switchColors()
                                     )
                                 }
                             }
@@ -930,10 +924,7 @@ private fun SwitchRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = colors.onAccent,
-                checkedTrackColor = colors.accent
-            )
+            colors = EditorialTheme.switchColors()
         )
     }
 }

@@ -455,10 +455,7 @@ fun AiEngineBottomSheet(
                                 onSaveConfig(buildDraftConfig(forceEnabled = true))
                             }
                         },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = colors.onAccent,
-                            checkedTrackColor = colors.accent
-                        )
+                        colors = EditorialTheme.switchColors()
                     )
                 }
             }
@@ -496,10 +493,7 @@ fun AiEngineBottomSheet(
                     Switch(
                         checked = privacyShieldEnabled,
                         onCheckedChange = onPrivacyShieldChange,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = colors.onAccent,
-                            checkedTrackColor = colors.accent
-                        )
+                        colors = EditorialTheme.switchColors()
                     )
                 }
             }

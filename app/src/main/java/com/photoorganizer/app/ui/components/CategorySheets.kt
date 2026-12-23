@@ -158,10 +158,7 @@ fun CreateCategoryBottomSheet(
                     Switch(
                         checked = rematchNow,
                         onCheckedChange = { rematchNow = it },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = colors.onAccent,
-                            checkedTrackColor = colors.accent
-                        )
+                        colors = EditorialTheme.switchColors()
                     )
                 }
             }
@@ -473,10 +470,7 @@ fun ManageCategoriesBottomSheet(
                             Switch(
                                 checked = card.isEnabled,
                                 onCheckedChange = { onToggleMainEnabled(card.mainCategory, it) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = colors.onAccent,
-                                    checkedTrackColor = colors.accent
-                                )
+                                colors = EditorialTheme.switchColors()
                             )
                         }
                     }

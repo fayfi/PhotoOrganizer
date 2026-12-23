@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -73,6 +75,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -234,16 +237,19 @@ fun PhotoViewerDialog(
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
+                val density = LocalDensity.current
+                val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+                val extraBottomPadding = if (navBarBottomDp == 0.dp) 48.dp else 16.dp
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.76f))
                             )
                         )
                         .navigationBarsPadding()
-                        .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 34.dp),
+                        .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = extraBottomPadding),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
@@ -655,10 +661,7 @@ private fun PhotoDetailsBottomSheet(
                     Switch(
                         checked = photo.isPrivateLocalOnly,
                         onCheckedChange = { onTogglePrivacy() },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = colors.onAccent,
-                            checkedTrackColor = colors.accent
-                        )
+                        colors = EditorialTheme.switchColors()
                     )
                 }
             }

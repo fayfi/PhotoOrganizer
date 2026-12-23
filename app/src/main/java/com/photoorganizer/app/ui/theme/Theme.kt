@@ -1,6 +1,8 @@
 package com.photoorganizer.app.ui.theme
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -138,6 +140,36 @@ val LocalEditorialColors = staticCompositionLocalOf { WarmEditorialPalette }
 object EditorialTheme {
     val colors: EditorialColors
         @Composable get() = LocalEditorialColors.current
+
+    @Composable
+    fun switchColors(): SwitchColors {
+        val c = colors
+        return if (c.isDark) {
+            SwitchDefaults.colors(
+                checkedThumbColor = c.onAccent,
+                checkedTrackColor = c.accent,
+                checkedBorderColor = c.accent,
+                uncheckedThumbColor = Color(0xFFD5DAE6),
+                uncheckedTrackColor = Color(0xFF2E3545),
+                uncheckedBorderColor = Color(0xFF535D73),
+                disabledUncheckedThumbColor = Color(0xFF8E95A5),
+                disabledUncheckedTrackColor = Color(0xFF232834),
+                disabledUncheckedBorderColor = Color(0xFF3A4154)
+            )
+        } else {
+            SwitchDefaults.colors(
+                checkedThumbColor = c.onAccent,
+                checkedTrackColor = c.accent,
+                checkedBorderColor = c.accent,
+                uncheckedThumbColor = Color(0xFFFFFFFF),
+                uncheckedTrackColor = Color(0xFFE0DAD0),
+                uncheckedBorderColor = Color(0xFFBDB5A9),
+                disabledUncheckedThumbColor = Color(0xFFF7F5F0),
+                disabledUncheckedTrackColor = Color(0xFFE7E2D9),
+                disabledUncheckedBorderColor = Color(0xFFC8C0B4)
+            )
+        }
+    }
 }
 
 private fun EditorialColors.toMaterialColorScheme() = if (isDark) {
