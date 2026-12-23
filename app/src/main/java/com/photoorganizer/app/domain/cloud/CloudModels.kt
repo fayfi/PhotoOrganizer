@@ -21,13 +21,6 @@ enum class CloudProviderPreset(
         defaultBaseUrl = "https://ark.cn-beijing.volces.com/api/v3",
         defaultModel = "doubao-1-5-vision-pro-32k-250115"
     ),
-    GEMINI(
-        id = "GEMINI",
-        shortName = "Gemini",
-        displayName = "Gemini (OpenAI 兼容)",
-        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
-        defaultModel = "gemini-2.0-flash"
-    ),
     GLM(
         id = "GLM",
         shortName = "智谱 GLM-4V",
@@ -35,12 +28,19 @@ enum class CloudProviderPreset(
         defaultBaseUrl = "https://open.bigmodel.cn/api/paas/v4",
         defaultModel = "glm-4v-flash"
     ),
+    GEMINI(
+        id = "GEMINI",
+        shortName = "Gemini",
+        displayName = "Gemini (OpenAI 兼容)",
+        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+        defaultModel = "gemini-2.0-flash"
+    ),
     CUSTOM(
         id = "CUSTOM",
         shortName = "自定义",
         displayName = "自定义 (OpenAI 兼容)",
-        defaultBaseUrl = "https://api.openai.com/v1",
-        defaultModel = "gpt-4o-mini"
+        defaultBaseUrl = "",
+        defaultModel = ""
     );
 
     companion object {

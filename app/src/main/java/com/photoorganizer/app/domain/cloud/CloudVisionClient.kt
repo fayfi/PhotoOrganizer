@@ -46,7 +46,8 @@ class CloudVisionClient(
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
-     * Performs a lightweight real HTTP connectivity & auth check against the configured endpoint.
+     * Performs a real multimodal 16x16 image ping against the configured endpoint so that
+     * text-only models/endpoints cannot falsely pass the connection check.
      */
     suspend fun testConnection(config: CloudConfig): CloudConnectionTestResult = withContext(Dispatchers.IO) {
         if (config.baseUrl.isBlank()) {
@@ -58,20 +59,12 @@ class CloudVisionClient(
         if (config.model.isBlank()) {
             return@withContext CloudConnectionTestResult(false, null, "请填写视觉模型名称")
         }
+        CloudConfigValidator.detectTextOnlyModel(config.model)?.let { warning ->
+            return@withContext CloudConnectionTestResult(false, null, warning)
+        }
 
-        val payload = buildJsonObject {
-            put("model", config.model.trim())
-            put("max_tokens", 5)
-            put("temperature", 0.0)
-            put("messages", buildJsonArray {
-                add(buildJsonObject {
-                    put("role", "user")
-                    put("content", "Hi")
-                })
-            })
-        }.toString()
-
-        val endpoint = config.baseUrl.trim().trimEnd('/') + "/chat/completions"
+        val payload = buildVisionTestPayload(config.model)
+        val endpoint = CloudConfigValidator.normalizeEndpointUrl(config.baseUrl)
         val request = runCatching {
             Request.Builder()
                 .url(endpoint)
@@ -243,7 +236,7 @@ class CloudVisionClient(
             })
         }.toString()
 
-        val endpoint = config.baseUrl.trim().trimEnd('/') + "/chat/completions"
+        val endpoint = CloudConfigValidator.normalizeEndpointUrl(config.baseUrl)
         val request = Request.Builder()
             .url(endpoint)
             .addHeader("Authorization", "Bearer ${config.apiKey.trim()}")
@@ -266,6 +259,37 @@ class CloudVisionClient(
                     ?.jsonPrimitive?.contentOrNull
                     .orEmpty()
             }
+        }
+    }
+
+    companion object {
+        // Real 16x16 warm-terracotta PNG encoded as Base64 for real multimodal connectivity checks.
+        const val TEST_PING_PNG_16X16_BASE64 =
+            "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAdSURBVDhPY9iR7f2fEsyALkAqHjVg1IBRAwaLAQBbc20ffYKymgAAAABJRU5ErkJggg=="
+
+        fun buildVisionTestPayload(model: String): String {
+            return buildJsonObject {
+                put("model", model.trim())
+                put("max_tokens", 8)
+                put("temperature", 0.0)
+                put("messages", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("content", buildJsonArray {
+                            add(buildJsonObject {
+                                put("type", "image_url")
+                                put("image_url", buildJsonObject {
+                                    put("url", "data:image/png;base64,$TEST_PING_PNG_16X16_BASE64")
+                                })
+                            })
+                            add(buildJsonObject {
+                                put("type", "text")
+                                put("text", "回复OK")
+                            })
+                        })
+                    })
+                })
+            }.toString()
         }
     }
 }

@@ -364,6 +364,7 @@ fun MainScreen(
                     aiEngineHintBanner = null
                 },
                 onPrivacyShieldChange = viewModel::setPrivacyShieldEnabled,
+                onResetTestState = viewModel::resetConnectionTestState,
                 onSaveConfig = viewModel::updateCloudConfig,
                 onTestAndEnable = viewModel::testAndEnableCloudConfig
             )

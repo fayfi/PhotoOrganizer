@@ -375,20 +375,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val testResult = app.cloudVisionClient.testConnection(draftConfig)
             _connectionTestState.value = ConnectionTestUiState.Completed(testResult)
             if (testResult.success) {
-                val enabledStrategy = if (draftConfig.strategyMode == CloudStrategyMode.OFFLINE_ONLY) {
-                    CloudStrategyMode.CONTACT_SHEET_FALLBACK
-                } else {
-                    draftConfig.strategyMode
-                }
                 val savedConfig = draftConfig.copy(
                     enabled = true,
-                    strategyMode = enabledStrategy,
+                    strategyMode = CloudStrategyMode.CONTACT_SHEET_FALLBACK,
                     baseUrl = draftConfig.baseUrl.trim(),
                     apiKey = draftConfig.apiKey.trim(),
                     model = draftConfig.model.trim()
                 )
                 settingsRepo.updateCloudConfig(savedConfig)
-                _snackbarMessage.value = "AI 视觉引擎已启用（${savedConfig.activeProviderShortName} · ${enabledStrategy.title}）"
+                _snackbarMessage.value = "云端 AI 视觉增强已启用（${savedConfig.activeProviderShortName} · ${savedConfig.model}）"
             }
         }
     }

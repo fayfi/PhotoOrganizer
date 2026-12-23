@@ -199,6 +199,33 @@ $taxonomyLines
         return parsed
     }
 
+    private val IMAGE_UNSUPPORTED_ERROR_CUES = listOf(
+        "image_url",
+        "does not support image",
+        "not support image",
+        "unsupported image",
+        "image input",
+        "multimodal",
+        "vision",
+        "unknown variant",
+        "expected a string",
+        "content must be a string",
+        "invalid content type",
+        "invalid_content_type",
+        "multi-modal"
+    )
+
+    private val QUOTA_BALANCE_ERROR_CUES = listOf(
+        "insufficient_balance",
+        "insufficient_quota",
+        "insufficient balance",
+        "insufficient quota",
+        "quota exceeded",
+        "rate_limit",
+        "rate limit",
+        "arrearage"
+    )
+
     /**
      * Pure testable parser for cloud API connectivity check responses.
      */
@@ -208,7 +235,7 @@ $taxonomyLines
         exceptionMessage: String? = null
     ): CloudConnectionTestResult {
         if (exceptionMessage != null) {
-            val cleanErr = exceptionMessage.trim().take(120)
+            val cleanErr = CloudConfigValidator.sanitizeErrorSnippet(exceptionMessage).orEmpty()
             return CloudConnectionTestResult(
                 success = false,
                 httpCode = null,
@@ -222,19 +249,42 @@ $taxonomyLines
             message = "未收到服务端响应，请检查网络连接"
         )
 
-        val apiErrMsg = extractApiErrorMessage(responseBody)
+        val apiErrMsg = CloudConfigValidator.sanitizeErrorSnippet(extractApiErrorMessage(responseBody))
+        val lowerCombined = "${responseBody.orEmpty()} ${apiErrMsg.orEmpty()}".lowercase()
+
+        if (code == 400 && IMAGE_UNSUPPORTED_ERROR_CUES.any { lowerCombined.contains(it) }) {
+            return CloudConnectionTestResult(
+                success = false,
+                httpCode = code,
+                message = buildString {
+                    append("该模型不支持图片识别（可能为纯文本模型），请更换支持看图的视觉模型")
+                    if (!apiErrMsg.isNullOrBlank()) append("（$apiErrMsg）")
+                }
+            )
+        }
+
+        if (code == 429 || code == 402 || QUOTA_BALANCE_ERROR_CUES.any { lowerCombined.contains(it) }) {
+            return CloudConnectionTestResult(
+                success = false,
+                httpCode = code,
+                message = buildString {
+                    append("请求被限流或账户余额/额度不足（HTTP $code）")
+                    if (!apiErrMsg.isNullOrBlank()) append("（$apiErrMsg）")
+                }
+            )
+        }
 
         return when (code) {
             in 200..299 -> CloudConnectionTestResult(
                 success = true,
                 httpCode = code,
-                message = "连接成功，AI 视觉引擎已就绪"
+                message = "连接成功，视觉模型可正常看图"
             )
             401, 403 -> CloudConnectionTestResult(
                 success = false,
                 httpCode = code,
                 message = buildString {
-                    append("认证失败（HTTP $code）：API Key 无效或无模型访问权限")
+                    append("认证失败（HTTP $code）：API Key 无效，或与当前所选服务商不匹配")
                     if (!apiErrMsg.isNullOrBlank()) append("（$apiErrMsg）")
                 }
             )
@@ -242,14 +292,9 @@ $taxonomyLines
                 success = false,
                 httpCode = code,
                 message = buildString {
-                    append("接口或模型不存在（HTTP 404）：请检查 Base URL 与模型名称")
+                    append("接口地址或模型名不存在（HTTP 404），请核对 Base URL 与模型名称")
                     if (!apiErrMsg.isNullOrBlank()) append("（$apiErrMsg）")
                 }
-            )
-            429 -> CloudConnectionTestResult(
-                success = false,
-                httpCode = code,
-                message = "请求限流或额度不足（HTTP 429）：请检查 API 账户余额"
             )
             in 500..599 -> CloudConnectionTestResult(
                 success = false,

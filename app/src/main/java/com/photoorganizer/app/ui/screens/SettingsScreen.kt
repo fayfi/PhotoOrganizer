@@ -215,10 +215,10 @@ fun SettingsScreen(
             }
         }
 
-        // 2. AI Visual Engine Summary Card (opens AiEngineBottomSheet directly)
+        // 2. Vision Model Summary Card (opens AiEngineBottomSheet directly)
         item {
             val aiReady = settings.cloudConfig.isReady
-            SettingsSectionCard(title = "AI 视觉引擎") {
+            SettingsSectionCard(title = "视觉模型配置（支持看图）") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -238,7 +238,7 @@ fun SettingsScreen(
                         Column {
                             Text(
                                 text = if (aiReady) {
-                                    "${settings.cloudConfig.activeProviderShortName} · ${settings.cloudConfig.strategyMode.title}"
+                                    "已启用云端 AI 增强 · ${settings.cloudConfig.activeProviderShortName}"
                                 } else {
                                     "当前运行：纯离线模式（0 费用）"
                                 },
@@ -247,9 +247,9 @@ fun SettingsScreen(
                             )
                             Text(
                                 text = if (aiReady) {
-                                    "模型：${settings.cloudConfig.model}"
+                                    "视觉模型：${settings.cloudConfig.model}"
                                 } else {
-                                    "可随时接入通义千问 VL、豆包、Gemini 或智谱 GLM-4V"
+                                    "支持通义千问 VL、豆包视觉、智谱 GLM-4V、Gemini"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.muted,
@@ -275,7 +275,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("配置 AI 引擎")
+                        Text("配置视觉模型")
                     }
                     OutlinedButton(
                         onClick = onRunCloudFallback,
