@@ -178,18 +178,11 @@ fun AiEngineBottomSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "视觉模型配置（支持看图）",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = colors.ink
-                )
-                Text(
-                    text = "采用 4×4 拼图批量识图，仅对本地难判断照片请求云端",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.muted
-                )
-            }
+            Text(
+                text = "视觉模型配置（支持看图）",
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.ink
+            )
 
             if (!hintBanner.isNullOrBlank()) {
                 Surface(

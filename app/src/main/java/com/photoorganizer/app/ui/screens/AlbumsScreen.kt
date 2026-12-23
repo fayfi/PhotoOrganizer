@@ -40,6 +40,8 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -1041,6 +1043,7 @@ private fun LandscapeInboxTriageReviewPane(
         TriageEngine.conciseReason(photo)
     }
     val confPct = (photo.confidence * 100).toInt()
+    var showRecognitionDetails by remember(photo.mediaId) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -1088,18 +1091,6 @@ private fun LandscapeInboxTriageReviewPane(
                         color = colors.muted
                     )
                 }
-            }
-
-            Surface(
-                color = colors.softSurface,
-                shape = RoundedCornerShape(999.dp)
-            ) {
-                Text(
-                    text = "$sourceBadge · $confPct%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.ink,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
             }
         }
 
@@ -1150,7 +1141,7 @@ private fun LandscapeInboxTriageReviewPane(
                 }
             }
 
-            // AI Suggestion Card on Right
+            // Clean AI Suggestion Card on Right (technical metadata tucked behind expandable details)
             Surface(
                 color = colors.background,
                 shape = RoundedCornerShape(16.dp),
@@ -1172,7 +1163,7 @@ private fun LandscapeInboxTriageReviewPane(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "AI 分类建议",
+                            text = "建议归入相册",
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.muted
                         )
@@ -1200,52 +1191,60 @@ private fun LandscapeInboxTriageReviewPane(
                             }
                         }
 
+                        // On-demand Layer 2 recognition details
                         Surface(
                             color = colors.card,
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, colors.border),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { showRecognitionDetails = !showRecognitionDetails }
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text("归类依据 · 置信度 $confPct%", style = MaterialTheme.typography.labelSmall, color = colors.muted)
-                                Text(reasonText, style = MaterialTheme.typography.bodySmall, color = colors.ink)
-                            }
-                        }
-
-                        if (photo.ocrText.isNotBlank()) {
-                            Surface(
-                                color = colors.card,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, colors.border),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("识别文字 (OCR)", style = MaterialTheme.typography.labelSmall, color = colors.muted)
                                     Text(
-                                        text = photo.ocrText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.ink,
-                                        maxLines = 5,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = "查看识别详情",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.muted
+                                    )
+                                    Icon(
+                                        imageVector = if (showRecognitionDetails) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                        contentDescription = null,
+                                        tint = colors.muted,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
+                                if (showRecognitionDetails) {
+                                    HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
+                                    Text(
+                                        text = "方式：$sourceBadge · 置信度 $confPct%",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.muted
+                                    )
+                                    Text(
+                                        text = "依据：$reasonText",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.ink
+                                    )
+                                    if (photo.ocrText.isNotBlank()) {
+                                        Text(
+                                            text = "文字：${photo.ocrText}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.muted,
+                                            maxLines = 4,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
-                        }
-
-                        if (photo.imageLabels.isNotBlank()) {
-                            Text(
-                                text = "视觉标签：${photo.imageLabels}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.muted,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                     }
 
@@ -1505,12 +1504,6 @@ private fun FeaturedTriageCard(
     val imgModel: Any = remember(photo.filePath, photo.contentUri) {
         File(photo.filePath).takeIf { it.exists() } ?: photo.contentUri
     }
-    val sourceBadge = remember(photo.classificationSource) {
-        TriageEngine.sourceBadgeLabel(photo.classificationSource)
-    }
-    val reasonText = remember(photo.classificationReason, photo.imageLabels) {
-        TriageEngine.conciseReason(photo)
-    }
 
     Surface(
         color = colors.card,
@@ -1532,21 +1525,6 @@ private fun FeaturedTriageCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-
-                Surface(
-                    color = Color(0xBF151517),
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                ) {
-                    Text(
-                        text = sourceBadge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
 
                 Row(
                     modifier = Modifier
@@ -1588,45 +1566,36 @@ private fun FeaturedTriageCard(
 
             Column(
                 modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = photo.mainCategory,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (photo.subCategory.isNotBlank() && photo.subCategory != photo.mainCategory) {
-                            Surface(
-                                color = colors.softSurface,
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = "#${photo.subCategory}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.muted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = photo.mainCategory,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (photo.subCategory.isNotBlank() && photo.subCategory != photo.mainCategory) {
+                        Surface(
+                            color = colors.softSurface,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "#${photo.subCategory}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
                     }
-                    Text(
-                        text = reasonText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
 
                 Row(
