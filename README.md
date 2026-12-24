@@ -7,6 +7,12 @@
 
 ---
 
+## v1.2.1 极简体验打磨
+
+- **首页顶栏方案 C 极简收口**：未开启云端识别时隐藏首页 AI 胶囊，开启后仅以克制的「云端识别」状态徽章呈现；全局统一「智能识别 / 云端识别」自然中文文案，去除英文标签与技术术语。
+- **14 项 P0 克制交互与信息降噪**：重构设置页分区与收纳层级、精简首页收件箱与画廊视觉噪音、统一大图查看器隐私标识展示与按需详情抽屉。
+- **关键交互修复**：补全删除分类二次确认并将关联照片自动移回「待整理收件箱」，以及清理页删除确认与空选态保护；沿用 v1.2.0 固定正式签名，支持无缝覆盖升级。
+
 ## v1.2.0 亮点更新
 
 - **REDMI K Pad 8.8" 16:10 横竖屏三区深度适配**：全新 `Compact / Medium / Expanded` 三档自适应布局，平板竖屏（~595dp）与横屏（~950dp）自动匹配导航栏、分栏网格与内容阅读宽度。
@@ -61,10 +67,10 @@
 
 ## 下载与安装（Releases）
 
-1. 前往 [**GitHub Releases**](https://github.com/fayfi/PhotoOrganizer/releases) 下载最新正式签名 APK（例如 `PhotoOrganizer-v1.2.0-release.apk`），或直接在应用内「设置 → 检查更新」一键检测并下载。
+1. 前往 [**GitHub Releases**](https://github.com/fayfi/PhotoOrganizer/releases) 下载最新正式签名 APK（例如 `PhotoOrganizer-v1.2.1-release.apk`），或直接在应用内「设置 → 检查更新」一键检测并下载。
 2. 在 Android 手机或平板上直接点击安装（首次需在系统设置中允许「安装未知应用」），或使用 ADB 安装：
    ```bash
-   adb install -r PhotoOrganizer-v1.2.0-release.apk
+   adb install -r PhotoOrganizer-v1.2.1-release.apk
    ```
    > **从 v1.0 / v1.1 Debug 版升级提示**：v1.2.0 起切换为固定正式签名，首次升级需先卸载旧版 Debug APK 再安装；从 v1.2.0 起后续版本均支持无缝覆盖升级。
 3. **权限说明**：
