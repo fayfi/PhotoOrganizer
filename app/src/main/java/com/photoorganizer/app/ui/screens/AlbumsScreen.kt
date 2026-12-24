@@ -390,13 +390,7 @@ private fun HomeTopBar(
     onStartScan: () -> Unit
 ) {
     val colors = EditorialTheme.colors
-    val aiActive = cloudConfig.isReady
-    val aiPillLabel = when {
-        compactForRailMaster && aiActive -> "AI"
-        compactForRailMaster -> "AI"
-        aiActive -> cloudConfig.activeProviderShortName
-        else -> "AI 引擎"
-    }
+    val cloudEnabled = cloudConfig.isReady
 
     Row(
         modifier = Modifier
@@ -463,32 +457,37 @@ private fun HomeTopBar(
                 }
             }
 
-            // Compact AI status capsule pill
-            Surface(
-                color = colors.card,
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, if (aiActive) colors.success.copy(alpha = 0.45f) else colors.border),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onOpenAiEngine)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = if (compactForRailMaster) 10.dp else 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+            // Scheme C: Show subtle status pill ONLY when cloud recognition is enabled
+            if (cloudEnabled) {
+                Surface(
+                    color = colors.card,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, colors.success.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onOpenAiEngine)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(if (aiActive) colors.success else colors.muted.copy(alpha = 0.45f))
-                    )
-                    Text(
-                        text = aiPillLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.ink,
-                        maxLines = 1
-                    )
+                    Row(
+                        modifier = Modifier.padding(
+                            horizontal = if (compactForRailMaster) 10.dp else 12.dp,
+                            vertical = 7.dp
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(colors.success)
+                        )
+                        Text(
+                            text = "云端识别",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.ink,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

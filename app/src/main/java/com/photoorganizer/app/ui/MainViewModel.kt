@@ -695,7 +695,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateCloudConfig(config: CloudConfig) {
         viewModelScope.launch {
             settingsRepo.updateCloudConfig(config)
-            _snackbarMessage.value = "AI 视觉引擎配置已保存"
+            _snackbarMessage.value = "智能识别配置已保存"
         }
     }
 }

@@ -104,7 +104,7 @@ class CloudVisionClient(
         activeRules: List<CategoryRule>
     ): CloudBatchOutcome = withContext(Dispatchers.IO) {
         if (!config.isConfigured) {
-            return@withContext CloudBatchOutcome(emptyMap(), 0, "请先配置 AI 视觉引擎 API Key")
+            return@withContext CloudBatchOutcome(emptyMap(), 0, "请先在智能识别中配置 API Key")
         }
 
         // Privacy Shield hard guard: never send private local-only images to cloud
@@ -159,7 +159,7 @@ class CloudVisionClient(
         existingMainCategories: List<String>
     ): CloudClusterOutcome = withContext(Dispatchers.IO) {
         if (!config.isConfigured) {
-            return@withContext CloudClusterOutcome(emptyList(), 0, 0, "请先在 AI 引擎中配置 API Key")
+            return@withContext CloudClusterOutcome(emptyList(), 0, 0, "请先在智能识别中配置 API Key")
         }
 
         val privateCount = photos.count { it.isPrivateLocalOnly }
