@@ -19,11 +19,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -375,7 +375,7 @@ fun AiEngineBottomSheet(
                             hasVerifiedCurrentDraft = false
                             onResetTestState()
                         },
-                        label = { Text("Base URL（OpenAI 兼容接口）") },
+                        label = { Text("接口地址 (Base URL)") },
                         placeholder = { Text("https://your-endpoint/v1", color = colors.muted) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
@@ -438,7 +438,7 @@ fun AiEngineBottomSheet(
                             color = colors.ink
                         )
                         Text(
-                            text = "仅对本地难以判断的照片压缩拼图后请求云端，兼顾准确度与极低费用。",
+                            text = "仅对本地难以判断的照片自动进行云端识别，兼顾准确度与低用量。",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.muted
                         )
@@ -473,19 +473,19 @@ fun AiEngineBottomSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Shield,
+                        imageVector = Icons.Outlined.CloudOff,
                         contentDescription = null,
                         tint = colors.accent,
                         modifier = Modifier.size(20.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "隐私保护盾（证件/证书/简历绝不上云）",
+                            text = "敏感内容不上云",
                             style = MaterialTheme.typography.titleSmall,
                             color = colors.ink
                         )
                         Text(
-                            text = "身份证、证书、个人简历与银行卡强制仅本地处理",
+                            text = "自动跳过证件、证书、简历与银行卡",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.muted
                         )
@@ -518,7 +518,7 @@ fun AiEngineBottomSheet(
                                 color = colors.accent
                             )
                             Text(
-                                text = "正在向 ${selectedPreset.shortName} 发送看图测试（16×16 校验图）...",
+                                text = "正在测试连接与识图能力...",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.ink
                             )

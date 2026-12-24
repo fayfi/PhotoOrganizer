@@ -32,14 +32,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -315,36 +313,37 @@ fun PhotoViewerDialog(
                             }
                         }
 
-                        Spacer(Modifier.width(10.dp))
+                        if (photo.isPrivateLocalOnly) {
+                            Spacer(Modifier.width(10.dp))
 
-                        // Compact Privacy Lock toggle button
-                        Surface(
-                            color = if (photo.isPrivateLocalOnly) {
-                                Color(0x3DF5D08A)
-                            } else {
-                                Color.Black.copy(alpha = 0.42f)
-                            },
-                            shape = CircleShape,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (photo.isPrivateLocalOnly) {
-                                    Color(0x99F5D08A)
-                                } else {
-                                    Color.White.copy(alpha = 0.20f)
+                            // Only shown for private local-only photos; tapping opens Layer 2 details
+                            Surface(
+                                color = Color(0x3DF5D08A),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, Color(0x99F5D08A)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { showDetailsSheet = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CloudOff,
+                                        contentDescription = "仅本地处理",
+                                        tint = Color(0xFFF5D08A),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "仅本地",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFFF5D08A),
+                                        maxLines = 1
+                                    )
                                 }
-                            ),
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onTogglePrivacy)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (photo.isPrivateLocalOnly) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
-                                    contentDescription = if (photo.isPrivateLocalOnly) "已开启隐私保护" else "开启隐私保护",
-                                    tint = if (photo.isPrivateLocalOnly) Color(0xFFF5D08A) else Color.White.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(18.dp)
-                                )
                             }
                         }
                     }
@@ -480,16 +479,21 @@ private fun PhotoDetailsBottomSheet(
 
     val methodLabel = remember(photo.classificationSource) {
         when (ClassificationSource.fromCode(photo.classificationSource)) {
-            ClassificationSource.LOCAL_AI -> "端侧离线"
-            ClassificationSource.CLOUD_SHEET -> "云端视觉"
-            ClassificationSource.RULE -> "来源规则"
-            ClassificationSource.MANUAL -> "手动指定"
+            ClassificationSource.LOCAL_AI -> "本地识别"
+            ClassificationSource.CLOUD_SHEET -> "云端识别"
+            ClassificationSource.RULE -> "来源识别"
+            ClassificationSource.MANUAL -> "手动归类"
             ClassificationSource.UNCLASSIFIED -> "待整理"
         }
     }
-    val confPct = (photo.confidence * 100).toInt()
     val reasonText = remember(photo.classificationReason, photo.imageLabels) {
         TriageEngine.conciseReason(photo)
+    }
+    val displayPath = remember(photo.filePath) {
+        photo.filePath.removePrefix("/storage/emulated/0/")
+    }
+    val displaySyncedPath = remember(photo.syncedPath, photo.mainCategory) {
+        photo.syncedPath?.removePrefix("/storage/emulated/0/") ?: "Pictures/拾光分类/${photo.mainCategory}"
     }
     val dateFormatted = remember(photo.dateTakenMs, photo.dateModifiedSec) {
         val ts = if (photo.dateTakenMs > 0L) photo.dateTakenMs else photo.dateModifiedSec * 1000L
@@ -526,7 +530,6 @@ private fun PhotoDetailsBottomSheet(
             // 1. 识别信息
             DetailSectionCard(title = "识别信息") {
                 DetailKeyValueRow(label = "识别方式", value = methodLabel)
-                DetailKeyValueRow(label = "置信度", value = "$confPct%")
                 DetailKeyValueRow(label = "识别理由", value = reasonText)
             }
 
@@ -535,19 +538,19 @@ private fun PhotoDetailsBottomSheet(
                 val isSynced = photo.syncStatus == SyncStatus.SYNCED
                 DetailKeyValueRow(
                     label = "当前状态",
-                    value = if (isSynced) "已同步至系统相册" else "当前仅在 App 内整理"
+                    value = if (isSynced) "已同步至系统相册" else "仅在应用内整理"
                 )
                 if (isSynced) {
                     DetailKeyValueRow(
-                        label = "系统相册路径",
-                        value = photo.syncedPath ?: "Pictures/拾光分类/${photo.mainCategory}"
+                        label = "系统相册位置",
+                        value = displaySyncedPath
                     )
                 }
             }
 
-            // 3. 图片内文字（OCR）
+            // 3. 图片中的文字
             DetailSectionCard(
-                title = "图片内文字（OCR）",
+                title = "图片中的文字",
                 headerAction = {
                     if (photo.ocrText.isNotBlank()) {
                         Row(
@@ -621,10 +624,10 @@ private fun PhotoDetailsBottomSheet(
                 if (!photo.sourceAppLabel.isNullOrBlank()) {
                     DetailKeyValueRow(label = "来源应用", value = photo.sourceAppLabel)
                 }
-                DetailKeyValueRow(label = "原存储路径", value = photo.filePath)
+                DetailKeyValueRow(label = "存储位置", value = displayPath)
             }
 
-            // 5. 隐私保护
+            // 5. 仅本地处理
             Surface(
                 color = colors.softSurface.copy(alpha = 0.65f),
                 shape = RoundedCornerShape(14.dp),
@@ -637,22 +640,22 @@ private fun PhotoDetailsBottomSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Shield,
+                        imageVector = Icons.Outlined.CloudOff,
                         contentDescription = null,
                         tint = colors.accent,
                         modifier = Modifier.size(20.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "隐私保护（证件/简历绝不上云）",
+                            text = "仅本地处理（不发给云端 AI）",
                             style = MaterialTheme.typography.titleSmall,
                             color = colors.ink
                         )
                         Text(
-                            text = if (photo.isPrivateLocalOnly) {
-                                photo.privacyReason ?: "仅在本地设备处理，绝不上传云端"
+                            text = if (photo.isPrivateLocalOnly && !photo.privacyReason.isNullOrBlank()) {
+                                photo.privacyReason
                             } else {
-                                "开启后将强制仅本地处理，永不上传任何云端模型"
+                                "开启后仅在手机本地识别，不会上传到任何云端模型"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.muted

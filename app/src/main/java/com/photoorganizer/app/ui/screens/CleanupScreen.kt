@@ -132,19 +132,21 @@ fun CleanupScreen(
                     )
                 }
 
-                Button(
-                    onClick = { showConfirmDelete = true },
-                    enabled = selectedDeleteIds.isNotEmpty(),
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.danger,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("清理 ${selectedDeleteIds.size} 张 ($selectedMbText)", style = MaterialTheme.typography.labelMedium)
+                if (activeGroups.isNotEmpty()) {
+                    Button(
+                        onClick = { showConfirmDelete = true },
+                        enabled = selectedDeleteIds.isNotEmpty(),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.danger,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("清理 ${selectedDeleteIds.size} 张 ($selectedMbText)", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
 
                 CleanupModeChips(
@@ -267,7 +269,7 @@ fun CleanupScreen(
                             text = if (selectedGroup.type == DuplicateGroupType.EXACT_MD5) {
                                 "完全一致对比 · ${selectedGroup.items.size} 张（点击照片切换保留/清理）"
                             } else {
-                                "相似连拍对比 · ${selectedGroup.items.size} 张（汉明距离 ≤ ${selectedGroup.maxHammingDistance}）"
+                                "相似连拍 · ${selectedGroup.items.size} 张（点击照片切换保留/清理）"
                             },
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.ink
@@ -315,19 +317,21 @@ fun CleanupScreen(
                         color = colors.muted
                     )
                 }
-                Button(
-                    onClick = { showConfirmDelete = true },
-                    enabled = selectedDeleteIds.isNotEmpty(),
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.danger,
-                        contentColor = Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("清理 ${selectedDeleteIds.size} 张 ($selectedMbText)", style = MaterialTheme.typography.labelMedium)
+                if (activeGroups.isNotEmpty()) {
+                    Button(
+                        onClick = { showConfirmDelete = true },
+                        enabled = selectedDeleteIds.isNotEmpty(),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.danger,
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("清理 ${selectedDeleteIds.size} 张 ($selectedMbText)", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
 
@@ -352,7 +356,7 @@ fun CleanupScreen(
                             text = if (selectedTab == DuplicateGroupType.EXACT_MD5) {
                                 "暂未发现完全相同的重复照片"
                             } else {
-                                "暂未发现相似连拍照片（汉明距离 ≤ 8）"
+                                "暂未发现相似连拍照片"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.muted,
@@ -570,7 +574,7 @@ private fun DuplicateGroupCard(
     val headerLabel = if (group.type == DuplicateGroupType.EXACT_MD5) {
         "完全一致 · ${group.items.size} 张"
     } else {
-        "相似连拍 · ${group.items.size} 张（汉明距离 ≤ ${group.maxHammingDistance}）"
+        "相似连拍 · ${group.items.size} 张"
     }
 
     Surface(

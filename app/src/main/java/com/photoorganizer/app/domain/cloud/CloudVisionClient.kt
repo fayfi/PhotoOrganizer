@@ -124,7 +124,7 @@ class CloudVisionClient(
         }
 
         val sheet = ContactSheetBuilder.build(context, slotItems)
-            ?: return@withContext CloudBatchOutcome(emptyMap(), privateCount, "生成 4×4 拼图失败")
+            ?: return@withContext CloudBatchOutcome(emptyMap(), privateCount, "图片准备失败，请重试")
 
         val systemPrompt = CloudContactSheetParser.buildSystemPrompt(activeRules)
         val userHint = buildString {
@@ -178,7 +178,7 @@ class CloudVisionClient(
         }
 
         val sheet = ContactSheetBuilder.build(context, slotItems)
-            ?: return@withContext CloudClusterOutcome(emptyList(), privateCount, 0, "生成 4×4 聚类拼图失败")
+            ?: return@withContext CloudClusterOutcome(emptyList(), privateCount, 0, "图片准备失败，请重试")
 
         val systemPrompt = CloudContactSheetParser.buildAutoClusterSystemPrompt(existingMainCategories)
         val userHint = "这张 4x4 拼图共有 ${slotItems.size} 张待整理照片（#01 到 #%02d），请为其中主题相近的照片提议 1~3 个中文新分类并列出对应编号。".format(slotItems.size)

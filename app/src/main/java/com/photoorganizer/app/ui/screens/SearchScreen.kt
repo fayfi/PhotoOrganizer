@@ -114,7 +114,7 @@ fun SearchScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "输入中文或英文关键词，快速检索 OCR 文字与标签",
+                            text = "输入图中文字、分类或关键词即可查找",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.muted
                         )
@@ -218,7 +218,7 @@ fun SearchScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "输入任意中文或英文关键词，毫秒级本地定位截图与照片",
+                    text = "输入图中文字、分类或关键词即可查找",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.muted
                 )
@@ -272,7 +272,7 @@ private fun SearchHeaderAndInput(
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text("以文搜图", style = MaterialTheme.typography.headlineSmall, color = colors.ink)
         Text(
-            text = "端侧中文 OCR 全文索引（已索引 $totalIndexedCount 张）",
+            text = "可搜索图片中的文字与分类（共 $totalIndexedCount 张）",
             style = MaterialTheme.typography.bodySmall,
             color = colors.muted
         )
@@ -281,7 +281,7 @@ private fun SearchHeaderAndInput(
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
-        placeholder = { Text("输入图中文字或关键词...", color = colors.muted) },
+        placeholder = { Text("输入图中文字、分类或关键词...", color = colors.muted) },
         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.muted) },
         trailingIcon = {
             if (query.isNotEmpty()) {
@@ -406,7 +406,7 @@ private fun SearchPreviewDetailPane(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("端侧识别文字 (OCR)", style = MaterialTheme.typography.labelMedium, color = colors.muted)
+                    Text("图片中的文字", style = MaterialTheme.typography.labelMedium, color = colors.muted)
                     Text(
                         text = photo.ocrText,
                         style = MaterialTheme.typography.bodySmall,

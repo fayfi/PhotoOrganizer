@@ -22,13 +22,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -54,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -107,7 +111,7 @@ fun CreateCategoryBottomSheet(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("新建自定义分类", style = MaterialTheme.typography.titleLarge, color = colors.ink)
                 Text(
-                    text = "描述与关键词将直接参与离线识别，并自动注入云端 4×4 拼图提示词",
+                    text = "自定义描述与关键词会帮助更准确地归类",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.muted
                 )
@@ -150,7 +154,7 @@ fun CreateCategoryBottomSheet(
                     Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                         Text("按新分类重新匹配照片", style = MaterialTheme.typography.titleSmall, color = colors.ink)
                         Text(
-                            text = "保存后立刻用已有 OCR 与视觉标签重扫本地相册（0 Token）",
+                            text = "保存后立即用本地识别结果重新归类，免费且无需联网",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.muted
                         )
@@ -345,9 +349,13 @@ fun ManageCategoriesBottomSheet(
     activePresetPackId: String,
     allCards: List<MainCategoryCardModel>,
     constrainWidth: Boolean = false,
+    isClusteringProposals: Boolean = false,
+    isScanning: Boolean = false,
     onDismiss: () -> Unit,
     onApplyPresetPack: (CategoryPresetPack) -> Unit,
     onCreateCategory: () -> Unit,
+    onRunAiAutoCluster: (() -> Unit)? = null,
+    onReclassifyLocally: (() -> Unit)? = null,
     onToggleMainEnabled: (String, Boolean) -> Unit,
     onRenameMainCategory: (String, String) -> Unit,
     onDeleteMainCategory: (String) -> Unit
@@ -355,6 +363,7 @@ fun ManageCategoriesBottomSheet(
     val colors = EditorialTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var renamingMain by remember { mutableStateOf<String?>(null) }
+    var deletingMain by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -379,7 +388,7 @@ fun ManageCategoriesBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("分类管理与预设包", style = MaterialTheme.typography.titleLarge, color = colors.ink)
+                    Text("分类管理与预设模板", style = MaterialTheme.typography.titleLarge, color = colors.ink)
                     Text(
                         text = "0 张照片的分类会在首页自动隐藏，随时可在此启停、重命名或删除",
                         style = MaterialTheme.typography.bodySmall,
@@ -398,7 +407,7 @@ fun ManageCategoriesBottomSheet(
 
             // Preset Packs
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("切换预设分类包", style = MaterialTheme.typography.labelMedium, color = colors.muted)
+                Text("切换预设模板", style = MaterialTheme.typography.labelMedium, color = colors.muted)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -426,12 +435,57 @@ fun ManageCategoriesBottomSheet(
                 }
             }
 
+            if (onRunAiAutoCluster != null || onReclassifyLocally != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onRunAiAutoCluster != null) {
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onRunAiAutoCluster()
+                            },
+                            enabled = !isClusteringProposals && !isScanning,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (isClusteringProposals) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.accent
+                                )
+                            } else {
+                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = colors.accent, modifier = Modifier.size(15.dp))
+                            }
+                            Spacer(Modifier.width(5.dp))
+                            Text("发现新分类", color = colors.ink, maxLines = 1)
+                        }
+                    }
+                    if (onReclassifyLocally != null) {
+                        OutlinedButton(
+                            onClick = onReclassifyLocally,
+                            enabled = !isScanning,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, tint = colors.ink, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("本地重新归类", color = colors.ink, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = colors.border)
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 380.dp)
+                    .heightIn(max = 360.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -464,7 +518,7 @@ fun ManageCategoriesBottomSheet(
                             IconButton(onClick = { renamingMain = card.mainCategory }) {
                                 Icon(Icons.Outlined.Edit, contentDescription = "重命名", tint = colors.muted, modifier = Modifier.size(18.dp))
                             }
-                            IconButton(onClick = { onDeleteMainCategory(card.mainCategory) }) {
+                            IconButton(onClick = { deletingMain = card.mainCategory }) {
                                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除", tint = colors.danger, modifier = Modifier.size(18.dp))
                             }
                             Switch(
@@ -509,6 +563,36 @@ fun ManageCategoriesBottomSheet(
             },
             dismissButton = {
                 TextButton(onClick = { renamingMain = null }) {
+                    Text("取消", color = colors.muted)
+                }
+            }
+        )
+    }
+
+    deletingMain?.let { targetName ->
+        AlertDialog(
+            onDismissRequest = { deletingMain = null },
+            containerColor = colors.card,
+            title = { Text("确认删除分类「$targetName」？", color = colors.ink) },
+            text = {
+                Text(
+                    text = "删除后该分类下的照片不会被删除，将回到待整理中",
+                    color = colors.muted
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteMainCategory(targetName)
+                        deletingMain = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.danger, contentColor = Color.White)
+                ) {
+                    Text("确认删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingMain = null }) {
                     Text("取消", color = colors.muted)
                 }
             }

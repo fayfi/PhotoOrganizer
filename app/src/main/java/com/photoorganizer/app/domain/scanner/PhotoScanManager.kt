@@ -82,7 +82,7 @@ class PhotoScanManager(
 
             _progress.value = ScanProgress(
                 isScanning = true,
-                phase = "正在检索相册目录...",
+                phase = "正在扫描相册照片...",
                 processed = 0,
                 total = 0
             )
@@ -130,7 +130,7 @@ class PhotoScanManager(
                 processedCount++
                 _progress.value = ScanProgress(
                     isScanning = true,
-                    phase = "端侧 OCR 与视觉分类 ($processedCount/${toProcess.size})",
+                    phase = "正在识别照片 ($processedCount/${toProcess.size})",
                     processed = processedCount,
                     total = toProcess.size,
                     currentFileName = item.fileName,
@@ -242,7 +242,7 @@ class PhotoScanManager(
                     batches.forEachIndexed { idx, batch ->
                         _progress.value = ScanProgress(
                             isScanning = true,
-                            phase = "云端 4×4 拼图精修 (${idx + 1}/${batches.size} 批)",
+                            phase = "正在批量精修 (${idx + 1}/${batches.size} 批)",
                             processed = idx,
                             total = batches.size
                         )
@@ -264,7 +264,7 @@ class PhotoScanManager(
                                         subCategory = slotResult.subCategory,
                                         confidence = slotResult.confidence,
                                         classificationSource = ClassificationSource.CLOUD_SHEET.code,
-                                        classificationReason = "云端4x4拼图: ${slotResult.summary.ifBlank { slotResult.subCategory }}",
+                                        classificationReason = "云端识别：${slotResult.summary.ifBlank { slotResult.subCategory }}",
                                         ocrSearchTokens = searchTokens
                                     )
                                 )
@@ -398,7 +398,7 @@ class PhotoScanManager(
                 limit = 64
             )
             if (candidates.isEmpty()) {
-                return@withContext "当前没有需要云端兜底的低置信度非隐私照片"
+                return@withContext "当前没有需要云端精修的照片"
             }
 
             val batches = candidates.chunked(ContactSheetBuilder.MAX_BATCH_SIZE)
@@ -409,7 +409,7 @@ class PhotoScanManager(
             batches.forEachIndexed { batchIdx, batch ->
                 _progress.value = ScanProgress(
                     isScanning = true,
-                    phase = "云端 4×4 拼图精修 (${batchIdx + 1}/${batches.size} 批)",
+                    phase = "正在批量精修 (${batchIdx + 1}/${batches.size} 批)",
                     processed = batchIdx,
                     total = batches.size
                 )
@@ -448,8 +448,8 @@ class PhotoScanManager(
                 "云端分类失败：$lastError"
             } else {
                 buildString {
-                    append("云端 4×4 拼图完成：已精修 $totalUpdated 张")
-                    if (totalSkippedPrivate > 0) append("，隐私盾已拦截 $totalSkippedPrivate 张")
+                    append("批量精修完成：已更新 $totalUpdated 张")
+                    if (totalSkippedPrivate > 0) append("，已跳过 $totalSkippedPrivate 张敏感照片")
                     if (lastError != null) append("（部分批次异常：$lastError）")
                 }
             }
@@ -489,7 +489,7 @@ class PhotoScanManager(
 
             _progress.value = ScanProgress(
                 isScanning = true,
-                phase = "AI 正在打包 ${candidates.size} 张照片聚类提议新分类...",
+                phase = "正在分析 ${candidates.size} 张照片以发现新分类...",
                 processed = 0,
                 total = 1
             )

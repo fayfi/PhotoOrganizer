@@ -46,7 +46,7 @@ class AlbumSyncManager(
         }
 
         if (targets.isEmpty()) {
-            return@withContext SyncActionResult(0, 0, null, "没有待同步的虚拟分类照片")
+            return@withContext SyncActionResult(0, 0, null, "当前照片均已同步至系统相册")
         }
 
         val picturesRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)

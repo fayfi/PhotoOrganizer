@@ -77,11 +77,29 @@ class TriageEngineTest {
 
     @Test
     fun formatsEditorialSourceBadgesAndReasons() {
-        assertEquals("端侧视觉 · 0 Token", TriageEngine.sourceBadgeLabel(ClassificationSource.LOCAL_AI.code))
-        assertEquals("来源规则", TriageEngine.sourceBadgeLabel(ClassificationSource.RULE.code))
-        assertEquals("云端拼图", TriageEngine.sourceBadgeLabel(ClassificationSource.CLOUD_SHEET.code))
+        assertEquals("本地识别", TriageEngine.sourceBadgeLabel(ClassificationSource.LOCAL_AI.code))
+        assertEquals("来源识别", TriageEngine.sourceBadgeLabel(ClassificationSource.RULE.code))
+        assertEquals("云端识别", TriageEngine.sourceBadgeLabel(ClassificationSource.CLOUD_SHEET.code))
+        assertEquals("手动归类", TriageEngine.sourceBadgeLabel(ClassificationSource.MANUAL.code))
 
-        val photo = samplePhoto(id = 99)
-        assertTrue(TriageEngine.conciseReason(photo).contains("画面识别"))
+        val catPhoto = samplePhoto(id = 99)
+        val catReason = TriageEngine.conciseReason(catPhoto)
+        assertTrue("Expected Chinese visual label mapping, got: $catReason", catReason.contains("猫咪"))
+        assertTrue("Must not expose raw English labels, got: $catReason", !catReason.contains("cat", ignoreCase = true))
+
+        val unknownEnglishPhoto = samplePhoto(id = 100).copy(
+            classificationReason = "视觉识别:fiction/event",
+            imageLabels = "fiction, event"
+        )
+        assertEquals("画面内容识别", TriageEngine.conciseReason(unknownEnglishPhoto))
+
+        val legacyPkgPhoto = samplePhoto(id = 101).copy(
+            classificationReason = "截图来源:逆水寒手游(com.netease.nshm) · 相机EXIF直出"
+        )
+        val sanitizedLegacy = TriageEngine.conciseReason(legacyPkgPhoto)
+        assertTrue(sanitizedLegacy.contains("来自「逆水寒手游」截图"))
+        assertTrue(sanitizedLegacy.contains("相机拍摄"))
+        assertTrue(!sanitizedLegacy.contains("com.netease.nshm"))
+        assertTrue(!sanitizedLegacy.contains("EXIF"))
     }
 }

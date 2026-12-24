@@ -1,5 +1,6 @@
 package com.photoorganizer.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,13 +38,12 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderCopy
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Refresh
@@ -135,6 +135,7 @@ fun AlbumsScreen(
 
     // Phone Portrait (<560dp) & Tablet Portrait (560..839dp): Single-Pane Album Detail view
     if (!layoutTier.isTabletLandscape && selectedMainCategory != null) {
+        BackHandler { onSelectMainCategory(null) }
         val allInMain = remember(selectedMainCategory, allPhotos) {
             allPhotos.filter { it.mainCategory == selectedMainCategory }
         }
@@ -175,6 +176,9 @@ fun AlbumsScreen(
         val reviewingPhoto = remember(reviewingInboxPhotoId, pendingInboxPhotos) {
             reviewingInboxPhotoId?.let { id -> pendingInboxPhotos.firstOrNull { it.mediaId == id } }
         }
+        BackHandler(enabled = reviewingPhoto != null) {
+            reviewingInboxPhotoId = null
+        }
 
         Row(
             modifier = Modifier
@@ -211,9 +215,9 @@ fun AlbumsScreen(
                         reviewingPhotoId = reviewingPhoto?.mediaId,
                         aiClusterProposals = aiClusterProposals,
                         isClusteringProposals = isClusteringProposals,
+                        cloudReady = cloudConfig.isReady,
                         allPhotos = allPhotos,
                         visibleCards = visibleCards,
-                        hiddenEmptyCount = hiddenEmptyCount,
                         selectedMainCategory = if (reviewingPhoto == null) activeMainForLandscape else null,
                         totalCount = totalCount,
                         confirmedPendingSyncCount = confirmedPendingSyncCount,
@@ -352,9 +356,9 @@ fun AlbumsScreen(
                 pendingInboxPhotos = pendingInboxPhotos,
                 aiClusterProposals = aiClusterProposals,
                 isClusteringProposals = isClusteringProposals,
+                cloudReady = cloudConfig.isReady,
                 allPhotos = allPhotos,
                 visibleCards = visibleCards,
-                hiddenEmptyCount = hiddenEmptyCount,
                 totalCount = totalCount,
                 confirmedPendingSyncCount = confirmedPendingSyncCount,
                 isScanning = scanProgress.isScanning,
@@ -418,7 +422,7 @@ private fun HomeTopBar(
                 )
                 if (totalCount > 0) {
                     Text(
-                        text = "已索引 $totalCount 张",
+                        text = "共 $totalCount 张照片",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.muted,
                         maxLines = 1
@@ -550,9 +554,9 @@ private fun PortraitSchemeCFeed(
     pendingInboxPhotos: List<PhotoEntity>,
     aiClusterProposals: List<CloudClusterProposal>,
     isClusteringProposals: Boolean,
+    cloudReady: Boolean,
     allPhotos: List<PhotoEntity>,
     visibleCards: List<MainCategoryCardModel>,
-    hiddenEmptyCount: Int,
     totalCount: Int,
     confirmedPendingSyncCount: Int,
     isScanning: Boolean,
@@ -590,6 +594,7 @@ private fun PortraitSchemeCFeed(
             }
         } else if (pendingInboxPhotos.isNotEmpty()) {
             item(key = "triage_header") {
+                val showDiscoverChip = cloudReady && pendingInboxPhotos.size >= 6
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -598,22 +603,67 @@ private fun PortraitSchemeCFeed(
                     Text(
                         text = "待整理收件箱 · ${pendingInboxPhotos.size} 张",
                         style = MaterialTheme.typography.titleMedium,
-                        color = colors.ink
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                    Surface(
-                        color = colors.accentSoft,
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onConfirmAllPending)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "全部一键采纳",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.accent,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
+                        if (showDiscoverChip) {
+                            Surface(
+                                color = colors.card,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, colors.border),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(enabled = !isClusteringProposals && !isScanning, onClick = onRunAiAutoCluster)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (isClusteringProposals) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 1.8.dp,
+                                            color = colors.accent
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Outlined.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = colors.accent,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = if (isClusteringProposals) "分析中" else "发现新分类",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.ink,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            color = colors.accentSoft,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onConfirmAllPending)
+                        ) {
+                            Text(
+                                text = if (showDiscoverChip) "全部采纳" else "全部一键采纳",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.accent,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -671,16 +721,6 @@ private fun PortraitSchemeCFeed(
                         )
                     }
                 }
-            }
-
-            // AI Auto-Cluster New Category Proposal Action
-            item(key = "ai_cluster_action") {
-                AiAutoClusterBanner(
-                    isClusteringProposals = isClusteringProposals,
-                    isScanning = isScanning,
-                    compact = false,
-                    onClick = onRunAiAutoCluster
-                )
             }
         } else {
             item(key = "triage_completed_compact") {
@@ -744,7 +784,6 @@ private fun PortraitSchemeCFeed(
         // Section 2: Organized Dynamic Live Albums
         item(key = "organized_header") {
             OrganizedAlbumsHeaderRow(
-                hiddenEmptyCount = hiddenEmptyCount,
                 compact = false,
                 onOpenManageCategories = onOpenManageCategories,
                 onOpenCreateCategory = onOpenCreateCategory
@@ -809,9 +848,9 @@ private fun LandscapeMasterFeed(
     reviewingPhotoId: Long?,
     aiClusterProposals: List<CloudClusterProposal>,
     isClusteringProposals: Boolean,
+    cloudReady: Boolean,
     allPhotos: List<PhotoEntity>,
     visibleCards: List<MainCategoryCardModel>,
-    hiddenEmptyCount: Int,
     selectedMainCategory: String?,
     totalCount: Int,
     confirmedPendingSyncCount: Int,
@@ -933,17 +972,45 @@ private fun LandscapeMasterFeed(
                                 modifier = Modifier.size(15.dp)
                             )
                         }
+
+                        if (cloudReady && pendingInboxPhotos.size >= 6) {
+                            Surface(
+                                color = colors.softSurface.copy(alpha = 0.75f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, colors.border),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(enabled = !isClusteringProposals && !isScanning, onClick = onRunAiAutoCluster)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (isClusteringProposals) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 1.8.dp,
+                                            color = colors.accent
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Outlined.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = colors.accent,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = if (isClusteringProposals) "正在发现新分类..." else "发现新分类",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.ink
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-            }
-
-            item(key = "landscape_ai_cluster") {
-                AiAutoClusterBanner(
-                    isClusteringProposals = isClusteringProposals,
-                    isScanning = isScanning,
-                    compact = true,
-                    onClick = onRunAiAutoCluster
-                )
             }
         } else {
             item(key = "landscape_inbox_done") {
@@ -1000,7 +1067,6 @@ private fun LandscapeMasterFeed(
 
         item(key = "landscape_albums_header") {
             OrganizedAlbumsHeaderRow(
-                hiddenEmptyCount = hiddenEmptyCount,
                 compact = true,
                 onOpenManageCategories = onOpenManageCategories,
                 onOpenCreateCategory = onOpenCreateCategory
@@ -1042,7 +1108,6 @@ private fun LandscapeInboxTriageReviewPane(
     val reasonText = remember(photo.classificationReason, photo.imageLabels) {
         TriageEngine.conciseReason(photo)
     }
-    val confPct = (photo.confidence * 100).toInt()
     var showRecognitionDetails by remember(photo.mediaId) { mutableStateOf(false) }
 
     Column(
@@ -1130,12 +1195,12 @@ private fun LandscapeInboxTriageReviewPane(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                Icons.Outlined.Lock,
+                                Icons.Outlined.CloudOff,
                                 contentDescription = null,
                                 tint = Color(0xFFF5D08A),
                                 modifier = Modifier.size(14.dp)
                             )
-                            Text("仅本地隐私保护", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Text("仅本地", style = MaterialTheme.typography.labelSmall, color = Color.White)
                         }
                     }
                 }
@@ -1225,7 +1290,7 @@ private fun LandscapeInboxTriageReviewPane(
                                 if (showRecognitionDetails) {
                                     HorizontalDivider(color = colors.border.copy(alpha = 0.6f))
                                     Text(
-                                        text = "方式：$sourceBadge · 置信度 $confPct%",
+                                        text = "方式：$sourceBadge",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.muted
                                     )
@@ -1309,12 +1374,12 @@ private fun EmptyLibraryOnboardingCard(
                 modifier = Modifier.size(30.dp)
             )
             Text(
-                text = "相册尚未建立索引",
+                text = "还没有整理过相册",
                 style = MaterialTheme.typography.titleMedium,
                 color = colors.ink
             )
             Text(
-                text = "端侧 OCR 与视觉分类完全在本地运行，扫描只建立虚拟索引，绝不擅自移动原图。",
+                text = "识别全程在设备本地完成，仅在应用内预览分类，不会擅自移动原图。",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.muted
             )
@@ -1336,80 +1401,7 @@ private fun EmptyLibraryOnboardingCard(
 }
 
 @Composable
-private fun AiAutoClusterBanner(
-    isClusteringProposals: Boolean,
-    isScanning: Boolean,
-    compact: Boolean,
-    onClick: () -> Unit
-) {
-    val colors = EditorialTheme.colors
-    Surface(
-        color = colors.card,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, colors.border),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = !isClusteringProposals && !isScanning, onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = if (compact) 11.dp else 14.dp, vertical = if (compact) 10.dp else 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Surface(
-                color = colors.accentSoft,
-                shape = RoundedCornerShape(9.dp),
-                modifier = Modifier.size(if (compact) 30.dp else 34.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (isClusteringProposals) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(15.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.accent
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isClusteringProposals) "AI 正在聚类分析..." else "AI 聚类提议新分类",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!compact) {
-                    Text(
-                        text = "打包最多 16 张非隐私图生成 4×4 拼图，发现新相册主题",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                contentDescription = null,
-                tint = colors.muted,
-                modifier = Modifier.size(17.dp)
-            )
-        }
-    }
-}
-
-@Composable
 private fun OrganizedAlbumsHeaderRow(
-    hiddenEmptyCount: Int,
     compact: Boolean,
     onOpenManageCategories: () -> Unit,
     onOpenCreateCategory: () -> Unit
@@ -1432,31 +1424,29 @@ private fun OrganizedAlbumsHeaderRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (hiddenEmptyCount > 0) {
-                Surface(
-                    color = colors.softSurface,
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onOpenManageCategories)
+            Surface(
+                color = colors.softSurface,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onOpenManageCategories)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.Tune,
-                            contentDescription = null,
-                            tint = colors.muted,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = if (compact) "管理" else "隐藏空分类 ($hiddenEmptyCount)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.muted
-                        )
-                    }
+                    Icon(
+                        Icons.Outlined.Tune,
+                        contentDescription = null,
+                        tint = colors.muted,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "管理分类",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted
+                    )
                 }
             }
             Surface(
@@ -1526,40 +1516,20 @@ private fun FeaturedTriageCard(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (photo.isPrivateLocalOnly) {
-                        Surface(
-                            color = Color(0xBF151517),
-                            shape = CircleShape
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Lock,
-                                contentDescription = "隐私保护",
-                                tint = Color(0xFFF5D08A),
-                                modifier = Modifier
-                                    .padding(5.dp)
-                                    .size(13.dp)
-                            )
-                        }
-                    }
-                    if (!pageBadge.isNullOrBlank()) {
-                        Surface(
-                            color = Color(0xBF151517),
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                text = pageBadge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
+                if (!pageBadge.isNullOrBlank()) {
+                    Surface(
+                        color = Color(0xBF151517),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = pageBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
                     }
                 }
             }
@@ -2138,10 +2108,10 @@ private fun AlbumDetailPane(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             containerColor = colors.card,
-            title = { Text("删除分类「$mainCategory」？", color = colors.ink) },
+            title = { Text("确认删除分类「$mainCategory」？", color = colors.ink) },
             text = {
                 Text(
-                    text = "仅移除分类规则，不会删除你手机中的任何照片原图。",
+                    text = "删除后该分类下的照片不会被删除，将回到待整理中",
                     color = colors.muted
                 )
             },
@@ -2228,43 +2198,5 @@ private fun PhotoGridTile(photo: PhotoEntity, onClick: () -> Unit) {
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(5.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (photo.isPrivateLocalOnly) {
-                Surface(
-                    color = Color(0xB8141416),
-                    shape = CircleShape
-                ) {
-                    Icon(
-                        Icons.Outlined.Lock,
-                        contentDescription = "隐私保护",
-                        tint = Color(0xFFF5D08A),
-                        modifier = Modifier
-                            .padding(4.dp)
-                            .size(12.dp)
-                    )
-                }
-            }
-            if (photo.syncStatus == SyncStatus.SYNCED) {
-                Surface(
-                    color = colors.success.copy(alpha = 0.88f),
-                    shape = CircleShape
-                ) {
-                    Icon(
-                        Icons.Outlined.CloudDone,
-                        contentDescription = "已同步",
-                        tint = Color.White,
-                        modifier = Modifier
-                            .padding(4.dp)
-                            .size(12.dp)
-                    )
-                }
-            }
-        }
     }
 }

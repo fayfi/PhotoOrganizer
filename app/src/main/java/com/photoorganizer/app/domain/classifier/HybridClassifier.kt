@@ -1,11 +1,11 @@
 package com.photoorganizer.app.domain.classifier
 
 enum class ClassificationSource(val code: String, val displayLabel: String) {
-    RULE("RULE", "来源规则"),
-    LOCAL_AI("LOCAL_AI", "端侧视觉 · 0 Token"),
-    CLOUD_SHEET("CLOUD_SHEET", "云端拼图"),
-    MANUAL("MANUAL", "手动归档"),
-    UNCLASSIFIED("UNCLASSIFIED", "待确认");
+    RULE("RULE", "来源识别"),
+    LOCAL_AI("LOCAL_AI", "本地识别"),
+    CLOUD_SHEET("CLOUD_SHEET", "云端识别"),
+    MANUAL("MANUAL", "手动归类"),
+    UNCLASSIFIED("UNCLASSIFIED", "待整理");
 
     companion object {
         fun fromCode(code: String): ClassificationSource =
@@ -72,7 +72,8 @@ object HybridClassifier {
             if (!pkg.isNullOrBlank() && rule.packageHints.any { it.equals(pkg, ignoreCase = true) }) {
                 val basePkgBoost = if (rule.subCategory == ruleSignal.suggestedSubCategory) 0.56f else 0.48f
                 score += basePkgBoost
-                reasons.add("来源识别(${ruleSignal.sourceAppLabel ?: pkg})")
+                val label = ruleSignal.sourceAppLabel
+                reasons.add(if (!label.isNullOrBlank()) "来自「$label」" else "应用来源识别")
             }
 
             // 2. OCR & filename keyword matches (Layer 2 / user-editable keywords + description terms)
@@ -157,7 +158,12 @@ object HybridClassifier {
             if (hitLabels.isNotEmpty()) {
                 val labelBoost = minOf(0.46f, 0.22f + (hitLabels.size - 1) * 0.10f)
                 score += if (rule.isUserCustom) labelBoost * 1.08f else labelBoost
-                reasons.add("视觉识别:${hitLabels.take(3).joinToString("/")}")
+                val chineseVisualTags = OfflineSubTagDeriver.translateVisualLabels(hitLabels)
+                if (chineseVisualTags.isNotEmpty()) {
+                    reasons.add("画面内容：${chineseVisualTags.take(3).joinToString("、")}")
+                } else {
+                    reasons.add("画面内容识别")
+                }
             }
 
             // 4. Camera EXIF / Meitu / Photo heuristics
@@ -225,7 +231,7 @@ object HybridClassifier {
             } else {
                 ClassificationSource.RULE
             }
-            finalReason = listOf(ruleSignal.reason, "待确认归类（低置信度）")
+            finalReason = listOf(ruleSignal.reason, "待确认归类")
                 .filter { it.isNotBlank() }
                 .joinToString(" · ")
         }

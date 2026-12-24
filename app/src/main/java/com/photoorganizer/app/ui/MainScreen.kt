@@ -160,7 +160,7 @@ fun MainScreen(
             }
             context.startActivity(intent)
         }.onFailure {
-            viewModel.showMessage("无法打开下载链接，请手动访问 GitHub Releases")
+            viewModel.showMessage("无法打开下载链接，请稍后重试")
         }
     }
 
@@ -226,7 +226,7 @@ fun MainScreen(
                                 onReassignPendingPhoto = { photo -> reassigningPhoto = photo },
                                 onRunAiAutoCluster = {
                                     if (!settings.cloudConfig.isConfigured) {
-                                        openAiEngine("配置任意多模态视觉模型 API Key 后，即可将待整理照片打包为 4×4 拼图并自动提议新分类。")
+                                        openAiEngine("配置视觉模型后，即可分析待整理照片并自动发现新分类。")
                                     } else {
                                         viewModel.runAutoClusterProposals()
                                     }
@@ -263,7 +263,7 @@ fun MainScreen(
                             MainTab.SETTINGS -> SettingsScreen(
                                 layoutTier = layoutTier,
                                 settings = settings,
-                                categories = categories,
+                                distinctCategoryCount = allAlbumCards.size,
                                 syncBatches = syncBatches,
                                 cloudCandidateCount = cloudCandidateCount,
                                 hasMediaReadPermission = hasMediaReadPermission,
@@ -272,8 +272,7 @@ fun MainScreen(
                                 updateCheckState = updateCheckState,
                                 onSelectThemeMode = viewModel::setThemeMode,
                                 onOpenAiEngine = { openAiEngine(null) },
-                                onApplyPresetPack = { pack -> viewModel.applyPresetPack(pack, rematchImmediately = true) },
-                                onOpenCreateCategory = { showCreateCategorySheet = true },
+                                onOpenManageCategories = { showManageCategoriesSheet = true },
                                 onRequestReadPermission = onRequestMediaReadPermission,
                                 onRequestAllFilesAccess = { showAllFilesRationale = true },
                                 onSetScanRoot = viewModel::setScanRoot,
@@ -281,23 +280,14 @@ fun MainScreen(
                                 onRemoveCustomScanDir = viewModel::removeCustomScanDir,
                                 onSetSkipHidden = viewModel::setSkipHiddenAndCache,
                                 onSetAutoBackgroundScan = viewModel::setAutoBackgroundScanEnabled,
-                                onSetPrivacyShield = viewModel::setPrivacyShieldEnabled,
                                 onRunCloudFallback = {
                                     if (!settings.cloudConfig.isConfigured) {
-                                        openAiEngine("请先填写 API Key 并启用 AI 视觉引擎，即可开始 4×4 拼图精修。")
+                                        openAiEngine("请先填写 API Key 并启用云端识别，即可开始批量精修。")
                                     } else {
                                         viewModel.runCloudFallback()
                                     }
                                 },
                                 onForceFullScan = { guardReadThen { viewModel.startScan(forceReanalyze = true) } },
-                                onReclassifyLocally = viewModel::reclassifyLocally,
-                                onUpdateCategoryRule = { entity, sub, kw, desc ->
-                                    viewModel.updateCategoryRule(entity, sub, kw, desc)
-                                },
-                                onToggleCategoryEnabled = viewModel::toggleCategoryEnabled,
-                                onRenameMainCategory = viewModel::renameMainCategory,
-                                onAddSubCategory = viewModel::addSubCategory,
-                                onDeleteCategory = viewModel::deleteCategory,
                                 onUndoBatch = { batchId -> guardAllFilesThen { viewModel.undoSync(batchId) } },
                                 onCheckForUpdates = viewModel::checkForUpdates,
                                 onDismissUpdateDialog = viewModel::dismissUpdateDialog,
@@ -401,15 +391,25 @@ fun MainScreen(
             )
         }
 
-        // Manage Categories & Hidden Empty Categories ModalBottomSheet
+        // Manage Categories & Preset Packs ModalBottomSheet
         if (showManageCategoriesSheet) {
             ManageCategoriesBottomSheet(
                 activePresetPackId = settings.activePresetPackId,
                 allCards = allAlbumCards,
                 constrainWidth = layoutTier.isTabletOrLarger,
+                isClusteringProposals = isClusteringProposals,
+                isScanning = scanProgress.isScanning,
                 onDismiss = { showManageCategoriesSheet = false },
                 onApplyPresetPack = { pack -> viewModel.applyPresetPack(pack, rematchImmediately = true) },
                 onCreateCategory = { showCreateCategorySheet = true },
+                onRunAiAutoCluster = {
+                    if (!settings.cloudConfig.isConfigured) {
+                        openAiEngine("配置视觉模型后，即可分析待整理照片并自动发现新分类。")
+                    } else {
+                        viewModel.runAutoClusterProposals()
+                    }
+                },
+                onReclassifyLocally = viewModel::reclassifyLocally,
                 onToggleMainEnabled = viewModel::toggleMainCategoryEnabled,
                 onRenameMainCategory = viewModel::renameMainCategory,
                 onDeleteMainCategory = viewModel::deleteMainCategory
@@ -424,7 +424,7 @@ fun MainScreen(
             title = { Text("需要开启「所有文件访问权限」", color = colors.ink) },
             text = {
                 Text(
-                    text = "为将确认后的照片整理到系统相册（Pictures/拾光分类/<一级大类>/）、支持一键撤销同步或安全清理重复照片，Android 系统需要你授予「拾光分类」所有文件访问权限。\n\n仅扫描与虚拟预览不需要此权限。",
+                    text = "为将确认后的照片整理到系统相册（Pictures/拾光分类/<分类名>/）、支持一键还原或安全清理重复照片，Android 系统需要你授予「拾光分类」所有文件访问权限。\n\n仅扫描和在应用内预览分类不需要此权限。",
                     color = colors.muted
                 )
             },

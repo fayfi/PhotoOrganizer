@@ -221,6 +221,17 @@ interface PhotoDao {
     @Query("UPDATE photos SET mainCategory = :newMain WHERE mainCategory = :oldMain")
     suspend fun renameMainCategory(oldMain: String, newMain: String)
 
+    @Query(
+        """
+        UPDATE photos
+        SET mainCategory = '未分类',
+            subCategory = '',
+            reviewStatus = 'PENDING'
+        WHERE mainCategory = :mainCategory
+        """
+    )
+    suspend fun moveCategoryPhotosToPending(mainCategory: String)
+
     @Query("UPDATE photos SET isPrivateLocalOnly = :isPrivate, privacyReason = :reason WHERE mediaId = :mediaId")
     suspend fun updatePrivacyFlag(mediaId: Long, isPrivate: Boolean, reason: String?)
 

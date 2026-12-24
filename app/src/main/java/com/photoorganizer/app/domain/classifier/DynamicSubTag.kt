@@ -112,6 +112,52 @@ object OfflineSubTagDeriver {
         "文档" to listOf("document", "receipt", "ticket", "card", "paper", "book", "barcode", "qr code")
     )
 
+    private val EXTRA_VISUAL_LABEL_MAP: List<Pair<String, List<String>>> = listOf(
+        "文字截图" to listOf("screenshot", "text", "font", "typography", "lettering", "caption"),
+        "建筑街景" to listOf("building", "city", "street", "road", "bridge", "tower", "skyscraper", "urban", "house"),
+        "交通出行" to listOf("car", "vehicle", "train", "airplane", "bus", "bicycle", "motorcycle", "ship", "boat"),
+        "夜景光影" to listOf("night", "neon", "fireworks", "light", "lamp", "moon", "star"),
+        "水域海景" to listOf("water", "ocean", "river", "pool", "waterfall", "wave"),
+        "自然风光" to listOf("nature", "cloud", "snow", "park", "grass", "hill", "valley", "field"),
+        "室内空间" to listOf("indoor", "kitchen", "bedroom", "living room", "office", "hall", "window", "door"),
+        "数码好物" to listOf("computer", "laptop", "phone", "mobile", "screen", "keyboard", "camera", "watch", "electronics"),
+        "美妆饰品" to listOf("cosmetics", "lipstick", "makeup", "perfume", "ring", "necklace", "earring"),
+        "运动健身" to listOf("sport", "fitness", "gym", "running", "ball", "swimming", "yoga", "hiking"),
+        "游戏动漫" to listOf("game", "gaming", "character", "cosplay", "figurine", "toy", "doll"),
+        "书籍纸张" to listOf("book", "magazine", "notebook", "newspaper", "page", "poster", "flyer", "brochure"),
+        "日常物品" to listOf("product", "bottle", "bag", "box", "gift", "package", "glass", "bowl", "plate")
+    )
+
+    private val CJK_CHAR_REGEX = Regex("""[\u4E00-\u9FFF]""")
+
+    /**
+     * Translates raw ML Kit English image labels into concise, natural Chinese terms.
+     * Drops untranslatable English jargon (such as "poster", "fiction", "event") so raw English
+     * never leaks into user-facing UI.
+     */
+    fun translateVisualLabels(labels: Iterable<String>): List<String> {
+        val normalized = labels.map { it.trim() }.filter { it.isNotEmpty() }
+        if (normalized.isEmpty()) return emptyList()
+
+        val result = LinkedHashSet<String>()
+        val combinedRules = VISUAL_LABEL_RULES + EXTRA_VISUAL_LABEL_MAP
+
+        for (raw in normalized) {
+            if (CJK_CHAR_REGEX.containsMatchIn(raw)) {
+                result.add(raw)
+                continue
+            }
+            val lower = raw.lowercase()
+            for ((chineseTag, hints) in combinedRules) {
+                if (hints.any { hint -> lower == hint || lower.contains(hint) }) {
+                    result.add(chineseTag)
+                    break
+                }
+            }
+        }
+        return result.toList()
+    }
+
     fun derive(
         input: ClassificationInput,
         ruleSignal: RuleSignal,

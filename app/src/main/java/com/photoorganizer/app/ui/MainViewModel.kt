@@ -399,9 +399,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _snackbarMessage.value = outcome.errorMessage ?: "暂未生成新的聚类建议"
                 } else {
                     val skippedNote = if (outcome.skippedPrivateCount > 0) {
-                        "（隐私盾已拦截 ${outcome.skippedPrivateCount} 张敏感图）"
+                        "（已自动跳过 ${outcome.skippedPrivateCount} 张敏感照片）"
                     } else ""
-                    _snackbarMessage.value = "AI 已基于 ${outcome.analyzedCount} 张照片提议 ${outcome.proposals.size} 个新分类$skippedNote"
+                    _snackbarMessage.value = "已基于 ${outcome.analyzedCount} 张照片发现 ${outcome.proposals.size} 个新分类$skippedNote"
                 }
             } finally {
                 _isClusteringProposals.value = false
@@ -512,9 +512,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun togglePhotoPrivacy(photo: PhotoEntity) {
         viewModelScope.launch(Dispatchers.IO) {
             val next = !photo.isPrivateLocalOnly
-            val reason = if (next) "用户手动开启隐私保护" else null
+            val reason = if (next) "已手动设为仅本地处理" else null
             photoDao.updatePrivacyFlag(photo.mediaId, next, reason)
-            _snackbarMessage.value = if (next) "已设为仅本地隐私保护（绝不上传云端）" else "已取消隐私保护标记"
+            _snackbarMessage.value = if (next) "已设为仅本地处理（不会上传云端）" else "已取消仅本地处理标记"
         }
     }
 
@@ -641,10 +641,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteMainCategory(mainCategory: String) {
         viewModelScope.launch(Dispatchers.IO) {
             categoryDao.deleteByMainCategory(mainCategory)
+            photoDao.moveCategoryPhotosToPending(mainCategory)
             if (_selectedMainCategory.value == mainCategory) {
                 _selectedMainCategory.value = null
             }
-            _snackbarMessage.value = "已删除分类「$mainCategory」"
+            _snackbarMessage.value = "已删除分类「$mainCategory」，照片已回到待整理"
         }
     }
 

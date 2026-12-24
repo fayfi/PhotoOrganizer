@@ -144,15 +144,15 @@ object RuleClassifier {
             val known = KNOWN_PACKAGES[pkg]
             if (known != null) {
                 appLabel = known.first
-                reasons.add("截图来源:${known.first}($pkg)")
+                reasons.add("来自「${known.first}」截图")
                 if (known.second != null) {
                     suggestedMain = known.second!!.first
                     suggestedSub = known.second!!.second
                     confidence = maxOf(confidence, 0.72f)
                 }
             } else {
-                appLabel = pkg.substringAfterLast('.')
-                reasons.add("截图包名:$pkg")
+                appLabel = null
+                reasons.add("应用截图")
             }
         }
 
@@ -211,7 +211,7 @@ object RuleClassifier {
         }
 
         if (isCamera && !isScreenshot && suggestedMain == null) {
-            reasons.add(if (hasCameraExif) "相机EXIF直出" else "相机目录照片")
+            reasons.add("相机拍摄")
             suggestedMain = "个人生活与宠物"
             suggestedSub = "自拍与生活照"
             confidence = maxOf(confidence, 0.42f)

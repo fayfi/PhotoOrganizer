@@ -138,7 +138,7 @@ class GitHubUpdateChecker(
         }.getOrElse { err ->
             val detail = err.message?.trim()?.take(80).orEmpty()
             UpdateCheckResult.Error(
-                if (detail.isNotEmpty()) "网络连接异常：$detail" else "无法连接 GitHub，请检查网络后重试"
+                if (detail.isNotEmpty()) "网络连接异常：$detail" else "网络连接异常，请检查网络后重试"
             )
         }
     }

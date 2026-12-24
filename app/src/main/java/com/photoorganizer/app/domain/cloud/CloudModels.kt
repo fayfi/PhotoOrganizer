@@ -58,20 +58,20 @@ enum class CloudStrategyMode(
     OFFLINE_ONLY(
         id = "OFFLINE_ONLY",
         title = "纯离线",
-        subtitle = "0 费用",
-        description = "完全在端侧完成 OCR 与视觉分类，绝不消耗云端额度"
+        subtitle = "免费且无需联网",
+        description = "全程在手机本地识别分类，不上传任何图片"
     ),
     CONTACT_SHEET_FALLBACK(
         id = "CONTACT_SHEET_FALLBACK",
-        title = "拼图兜底",
-        subtitle = "省钱推荐",
-        description = "仅将低置信度/未明确归类的非隐私图拼为 4×4 拼图精修"
+        title = "智能精修",
+        subtitle = "省用量推荐",
+        description = "仅对本地难以判断的照片进行云端批量精修"
     ),
     FULL_AI_AUTO_CLUSTER(
         id = "FULL_AI_AUTO_CLUSTER",
-        title = "全量 AI",
+        title = "全量智能",
         subtitle = "自动建类",
-        description = "新扫描非隐私图自动 4×4 拼图精修，并支持 AI 聚类提议新分类"
+        description = "新照片自动云端识别，并支持自动发现新分类"
     );
 
     companion object {
