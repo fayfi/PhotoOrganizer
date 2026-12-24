@@ -1,7 +1,12 @@
 package com.photoorganizer.app.ui
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -93,6 +98,8 @@ fun MainScreen(
     val pendingInboxPhotos by viewModel.pendingInboxPhotos.collectAsStateWithLifecycle()
     val totalCount by viewModel.totalPhotoCount.collectAsStateWithLifecycle()
     val confirmedPendingSyncCount by viewModel.confirmedPendingSyncCount.collectAsStateWithLifecycle()
+    val confirmedOutOfSyncCount by viewModel.confirmedOutOfSyncCount.collectAsStateWithLifecycle()
+    val pendingMediaConsent by viewModel.pendingMediaConsent.collectAsStateWithLifecycle()
     val visibleAlbumCards by viewModel.visibleAlbumCards.collectAsStateWithLifecycle()
     val allAlbumCards by viewModel.allMainCategoryCards.collectAsStateWithLifecycle()
     val hiddenEmptyNames by viewModel.hiddenEmptyCategoryNames.collectAsStateWithLifecycle()
@@ -131,6 +138,23 @@ fun MainScreen(
         ).map { it.tag }
     }
 
+    val mediaConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onMediaConsentResult(approved = result.resultCode == Activity.RESULT_OK)
+    }
+
+    LaunchedEffect(pendingMediaConsent) {
+        val request = pendingMediaConsent ?: return@LaunchedEffect
+        runCatching {
+            mediaConsentLauncher.launch(
+                IntentSenderRequest.Builder(request.pendingIntent.intentSender).build()
+            )
+        }.onFailure {
+            viewModel.onMediaConsentLaunchFailed()
+        }
+    }
+
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage
         if (!msg.isNullOrBlank()) {
@@ -145,6 +169,16 @@ fun MainScreen(
 
     fun guardAllFilesThen(action: () -> Unit) {
         if (hasAllFilesAccess) action() else showAllFilesRationale = true
+    }
+
+    fun guardMediaWriteThen(action: () -> Unit) {
+        // On Android 11+ (API 30+), write/sync/undo works silently with MANAGE_EXTERNAL_STORAGE
+        // OR falls back to a single unified MediaStore.createWriteRequest batch consent dialog.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R || hasAllFilesAccess) {
+            action()
+        } else {
+            showAllFilesRationale = true
+        }
     }
 
     fun openAiEngine(hint: String? = null) {
@@ -215,6 +249,7 @@ fun MainScreen(
                                 allPhotos = allPhotos,
                                 totalCount = totalCount,
                                 confirmedPendingSyncCount = confirmedPendingSyncCount,
+                                confirmedOutOfSyncCount = confirmedOutOfSyncCount,
                                 scanProgress = scanProgress,
                                 cloudConfig = settings.cloudConfig,
                                 onOpenAiEngine = { openAiEngine(null) },
@@ -235,8 +270,8 @@ fun MainScreen(
                                 onDismissClusterProposal = viewModel::dismissClusterProposal,
                                 onOpenCreateCategory = { showCreateCategorySheet = true },
                                 onOpenManageCategories = { showManageCategoriesSheet = true },
-                                onSyncConfirmed = { guardAllFilesThen { viewModel.syncConfirmedToSystemAlbums() } },
-                                onSyncCategory = { cat -> guardAllFilesThen { viewModel.syncToSystemAlbums(cat) } },
+                                onSyncConfirmed = { guardMediaWriteThen { viewModel.syncConfirmedToSystemAlbums() } },
+                                onSyncCategory = { cat -> guardMediaWriteThen { viewModel.syncToSystemAlbums(cat) } },
                                 onRenameMainCategory = viewModel::renameMainCategory,
                                 onDeleteMainCategory = viewModel::deleteMainCategory,
                                 onOpenPhoto = { photo -> viewingPhotoId = photo.mediaId }
@@ -256,7 +291,11 @@ fun MainScreen(
                                 layoutTier = layoutTier,
                                 duplicatesState = duplicatesState,
                                 onDeleteSelected = { ids ->
-                                    guardAllFilesThen { viewModel.deletePhotosByIds(ids) }
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                        viewModel.deletePhotosByIds(ids)
+                                    } else {
+                                        guardAllFilesThen { viewModel.deletePhotosByIds(ids) }
+                                    }
                                 }
                             )
 
@@ -288,7 +327,7 @@ fun MainScreen(
                                     }
                                 },
                                 onForceFullScan = { guardReadThen { viewModel.startScan(forceReanalyze = true) } },
-                                onUndoBatch = { batchId -> guardAllFilesThen { viewModel.undoSync(batchId) } },
+                                onUndoBatch = { batchId -> guardMediaWriteThen { viewModel.undoSync(batchId) } },
                                 onCheckForUpdates = viewModel::checkForUpdates,
                                 onDismissUpdateDialog = viewModel::dismissUpdateDialog,
                                 onOpenUpdateDownloadUrl = ::openExternalUrl

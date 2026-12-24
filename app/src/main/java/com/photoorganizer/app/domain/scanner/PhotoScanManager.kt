@@ -22,6 +22,7 @@ import com.photoorganizer.app.domain.cloud.CloudClusterProposal
 import com.photoorganizer.app.domain.cloud.CloudStrategyMode
 import com.photoorganizer.app.domain.cloud.CloudVisionClient
 import com.photoorganizer.app.domain.cloud.ContactSheetBuilder
+import com.photoorganizer.app.domain.sync.SyncStateReconciler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -98,7 +99,22 @@ class PhotoScanManager(
                     existing == null || existing.lastAnalyzedModifiedSec != item.dateModifiedSec
                 }
             }
-            val skipped = discovered.size - toProcess.size
+            val movedOnly = if (forceReanalyze) {
+                emptyList()
+            } else {
+                discovered.filter { item ->
+                    val existing = existingById[item.mediaId]
+                    existing != null &&
+                        existing.lastAnalyzedModifiedSec == item.dateModifiedSec &&
+                        SyncStateReconciler.hasLocationChanged(
+                            existingFilePath = existing.filePath,
+                            existingFolderPath = existing.folderPath,
+                            newFilePath = item.filePath,
+                            newFolderPath = item.folderPath
+                        )
+                }
+            }
+            val skipped = discovered.size - toProcess.size - movedOnly.size
 
             // Prune deleted files from Room index
             val discoveredIds = discovered.map { it.mediaId }.toSet()
@@ -107,8 +123,35 @@ class PhotoScanManager(
                 staleIds.chunked(200).forEach { chunk -> photoDao.deleteByIds(chunk) }
             }
 
+            // Reconcile photos moved externally (e.g. in System Gallery) without mtime change
+            var relocatedCount = 0
+            for (item in movedOnly) {
+                val existingEntity = photoDao.getById(item.mediaId) ?: continue
+                val reconciled = SyncStateReconciler.reconcileScannedLocation(
+                    existingOriginalRelativePath = existingEntity.originalRelativePath,
+                    filePath = item.filePath,
+                    folderPath = item.folderPath,
+                    finalMainCategory = existingEntity.mainCategory
+                )
+                photoDao.updateExternalLocation(
+                    mediaId = item.mediaId,
+                    newPath = item.filePath,
+                    contentUri = item.contentUri,
+                    fileName = item.fileName,
+                    newFolder = item.folderPath,
+                    syncStatus = reconciled.syncStatus,
+                    syncedPath = reconciled.syncedPath,
+                    originalRelativePath = reconciled.originalRelativePath
+                )
+                relocatedCount++
+            }
+
             if (toProcess.isEmpty()) {
-                val summary = "扫描完成：共 ${discovered.size} 张，无新增变更（跳过 $skipped 张）"
+                val summary = if (relocatedCount > 0) {
+                    "扫描完成：共 ${discovered.size} 张，路径同步更新 $relocatedCount 张（跳过 $skipped 张）"
+                } else {
+                    "扫描完成：共 ${discovered.size} 张，无新增变更（跳过 $skipped 张）"
+                }
                 val done = ScanProgress(
                     isScanning = false,
                     phase = "完成",
@@ -167,12 +210,12 @@ class PhotoScanManager(
                     else -> ReviewStatus.PENDING
                 }
 
-                val isSyncedFolder = item.filePath.replace('\\', '/').contains("/Pictures/拾光分类/", ignoreCase = true)
-                val syncStatus = when {
-                    existingEntity?.syncStatus == SyncStatus.SYNCED -> SyncStatus.SYNCED
-                    isSyncedFolder -> SyncStatus.SYNCED
-                    else -> SyncStatus.VIRTUAL
-                }
+                val reconciledLocation = SyncStateReconciler.reconcileScannedLocation(
+                    existingOriginalRelativePath = existingEntity?.originalRelativePath,
+                    filePath = item.filePath,
+                    folderPath = item.folderPath,
+                    finalMainCategory = finalMain
+                )
 
                 val searchTokens = CjkTokenizer.buildSearchTokens(
                     item.fileName,
@@ -210,8 +253,9 @@ class PhotoScanManager(
                     privacyReason = existingEntity?.privacyReason ?: classification.privacyReason,
                     md5Hash = localAnalysis.md5Hash,
                     dHash = localAnalysis.dHash,
-                    syncStatus = syncStatus,
-                    syncedPath = existingEntity?.syncedPath ?: if (isSyncedFolder) item.filePath else null,
+                    syncStatus = reconciledLocation.syncStatus,
+                    syncedPath = reconciledLocation.syncedPath,
+                    originalRelativePath = reconciledLocation.originalRelativePath,
                     lastAnalyzedModifiedSec = item.dateModifiedSec,
                     reviewStatus = reviewStatus
                 )
@@ -258,6 +302,11 @@ class PhotoScanManager(
                                     photo.ocrText,
                                     photo.imageLabels
                                 )
+                                val nextSyncStatus = SyncStateReconciler.afterCategoryChange(
+                                    currentSyncStatus = photo.syncStatus,
+                                    syncedPath = photo.syncedPath,
+                                    newMainCategory = slotResult.mainCategory
+                                )
                                 photoDao.update(
                                     photo.copy(
                                         mainCategory = slotResult.mainCategory,
@@ -265,7 +314,8 @@ class PhotoScanManager(
                                         confidence = slotResult.confidence,
                                         classificationSource = ClassificationSource.CLOUD_SHEET.code,
                                         classificationReason = "云端识别：${slotResult.summary.ifBlank { slotResult.subCategory }}",
-                                        ocrSearchTokens = searchTokens
+                                        ocrSearchTokens = searchTokens,
+                                        syncStatus = nextSyncStatus
                                     )
                                 )
                                 cloudRefined++
@@ -341,6 +391,11 @@ class PhotoScanManager(
                     photo.imageLabels
                 )
 
+                val nextSyncStatus = SyncStateReconciler.afterCategoryChange(
+                    currentSyncStatus = photo.syncStatus,
+                    syncedPath = photo.syncedPath,
+                    newMainCategory = result.mainCategory
+                )
                 photoDao.update(
                     photo.copy(
                         mainCategory = result.mainCategory,
@@ -352,7 +407,8 @@ class PhotoScanManager(
                         sourceAppLabel = result.sourceAppLabel,
                         isPrivateLocalOnly = result.isPrivateLocalOnly,
                         privacyReason = result.privacyReason,
-                        ocrSearchTokens = searchTokens
+                        ocrSearchTokens = searchTokens,
+                        syncStatus = nextSyncStatus
                     )
                 )
                 updated++
@@ -429,6 +485,11 @@ class PhotoScanManager(
                             photo.ocrText,
                             photo.imageLabels
                         )
+                        val nextSyncStatus = SyncStateReconciler.afterCategoryChange(
+                            currentSyncStatus = photo.syncStatus,
+                            syncedPath = photo.syncedPath,
+                            newMainCategory = slotResult.mainCategory
+                        )
                         photoDao.update(
                             photo.copy(
                                 mainCategory = slotResult.mainCategory,
@@ -436,7 +497,8 @@ class PhotoScanManager(
                                 confidence = slotResult.confidence,
                                 classificationSource = ClassificationSource.CLOUD_SHEET.code,
                                 classificationReason = "云端4x4拼图: ${slotResult.summary.ifBlank { slotResult.subCategory }}",
-                                ocrSearchTokens = searchTokens
+                                ocrSearchTokens = searchTokens,
+                                syncStatus = nextSyncStatus
                             )
                         )
                         totalUpdated++
@@ -551,6 +613,11 @@ class PhotoScanManager(
                 photo.ocrText,
                 photo.imageLabels
             )
+            val nextSyncStatus = SyncStateReconciler.afterCategoryChange(
+                currentSyncStatus = photo.syncStatus,
+                syncedPath = photo.syncedPath,
+                newMainCategory = catName
+            )
             photoDao.update(
                 photo.copy(
                     mainCategory = catName,
@@ -559,7 +626,8 @@ class PhotoScanManager(
                     classificationSource = ClassificationSource.CLOUD_SHEET.code,
                     classificationReason = "AI 聚类新建分类：${proposal.description.ifBlank { catName }}",
                     ocrSearchTokens = tokens,
-                    reviewStatus = ReviewStatus.CONFIRMED
+                    reviewStatus = ReviewStatus.CONFIRMED,
+                    syncStatus = nextSyncStatus
                 )
             )
             movedCount++
@@ -587,6 +655,9 @@ class PhotoScanManager(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             projection.add(MediaStore.Images.Media.RELATIVE_PATH)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            projection.add(MediaStore.MediaColumns.IS_TRASHED)
+        }
 
         val sortOrder = "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
         context.contentResolver.query(
@@ -609,8 +680,12 @@ class PhotoScanManager(
             val relIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
             } else -1
+            val trashedIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                cursor.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
+            } else -1
 
             while (cursor.moveToNext()) {
+                if (trashedIdx >= 0 && cursor.getInt(trashedIdx) != 0) continue
                 val mediaId = cursor.getLong(idIdx)
                 val fileName = cursor.getString(nameIdx) ?: continue
                 val filePath = cursor.getString(dataIdx) ?: continue

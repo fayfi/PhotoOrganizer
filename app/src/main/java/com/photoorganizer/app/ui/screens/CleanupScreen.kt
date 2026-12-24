@@ -1,5 +1,6 @@
 package com.photoorganizer.app.ui.screens
 
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -67,6 +68,7 @@ fun CleanupScreen(
     onDeleteSelected: (Set<Long>) -> Unit
 ) {
     val colors = EditorialTheme.colors
+    val useSystemTrash = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
     var selectedTab by remember { mutableStateOf(DuplicateGroupType.EXACT_MD5) }
     val activeGroups = if (selectedTab == DuplicateGroupType.EXACT_MD5) {
         duplicatesState.exactGroups
@@ -145,7 +147,14 @@ fun CleanupScreen(
                     ) {
                         Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("清理 ${selectedDeleteIds.size} 张 ($selectedMbText)", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = if (useSystemTrash) {
+                                "移入回收站 ${selectedDeleteIds.size} 张 ($selectedMbText)"
+                            } else {
+                                "清理 ${selectedDeleteIds.size} 张 ($selectedMbText)"
+                            },
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
 
@@ -330,7 +339,14 @@ fun CleanupScreen(
                     ) {
                         Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("清理 ${selectedDeleteIds.size} 张 ($selectedMbText)", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = if (useSystemTrash) {
+                                "移入回收站 ${selectedDeleteIds.size} 张 ($selectedMbText)"
+                            } else {
+                                "清理 ${selectedDeleteIds.size} 张 ($selectedMbText)"
+                            },
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
             }
@@ -386,10 +402,23 @@ fun CleanupScreen(
         AlertDialog(
             onDismissRequest = { showConfirmDelete = false },
             containerColor = colors.card,
-            title = { Text("确认清理选中的 ${selectedDeleteIds.size} 张照片？", color = colors.ink) },
+            title = {
+                Text(
+                    text = if (useSystemTrash) {
+                        "移入回收站（30 天可恢复）"
+                    } else {
+                        "确认永久删除选中的 ${selectedDeleteIds.size} 张照片？"
+                    },
+                    color = colors.ink
+                )
+            },
             text = {
                 Text(
-                    text = "预计可释放 $selectedMbText 存储空间。每组中标记为「保留原图 / 最清晰」的照片不会被删除。",
+                    text = if (useSystemTrash) {
+                        "将把选中的 ${selectedDeleteIds.size} 张照片移入系统回收站（30 天可恢复），预计可释放 $selectedMbText 空间。每组中标记为「保留原图 / 最清晰」的照片不会被移除。"
+                    } else {
+                        "当前系统不支持回收站，删除后无法恢复。预计可释放 $selectedMbText 存储空间。每组中标记为「保留原图 / 最清晰」的照片不会被删除。"
+                    },
                     color = colors.muted
                 )
             },
@@ -402,7 +431,7 @@ fun CleanupScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.danger, contentColor = Color.White)
                 ) {
-                    Text("确认清理")
+                    Text(if (useSystemTrash) "移入回收站（30 天可恢复）" else "确认永久删除")
                 }
             },
             dismissButton = {

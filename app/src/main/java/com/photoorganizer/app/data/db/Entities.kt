@@ -7,8 +7,15 @@ import androidx.room.PrimaryKey
 import com.photoorganizer.app.domain.classifier.CategoryRule
 
 object SyncStatus {
-    const val VIRTUAL = "VIRTUAL"
+    const val UNSYNCED = "UNSYNCED"
     const val SYNCED = "SYNCED"
+    const val OUT_OF_SYNC = "OUT_OF_SYNC"
+
+    /** Legacy v1.2.1 value migrated to [UNSYNCED] in DB v3. */
+    const val VIRTUAL = "VIRTUAL"
+
+    fun isPendingSync(status: String): Boolean =
+        status == UNSYNCED || status == OUT_OF_SYNC || status == VIRTUAL
 }
 
 object ReviewStatus {
@@ -55,8 +62,9 @@ data class PhotoEntity(
     val privacyReason: String? = null,
     val md5Hash: String? = null,
     val dHash: Long? = null,
-    val syncStatus: String = SyncStatus.VIRTUAL,
+    val syncStatus: String = SyncStatus.UNSYNCED,
     val syncedPath: String? = null,
+    val originalRelativePath: String? = null,
     val lastAnalyzedModifiedSec: Long = 0L,
     val reviewStatus: String = ReviewStatus.PENDING
 )
@@ -132,6 +140,7 @@ data class SyncHistoryEntity(
     val batchId: String,
     val mediaId: Long,
     val originalPath: String,
+    val originalRelativePath: String? = null,
     val syncedPath: String,
     val mainCategory: String,
     val timestampMs: Long,

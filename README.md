@@ -7,6 +7,12 @@
 
 ---
 
+## v1.2.2 核心可靠性与安全加固
+
+- **MediaStore 原地无损同步与撤销（Android 10+）**：系统相册同步与一键还原全面切换为 `ContentResolver.update(RELATIVE_PATH)` 原地移动，完整保留媒体 `_ID`、`DATE_ADDED` 与 `DATE_TAKEN`，不打乱微信选图与系统相册「最近」时间线；已授「所有文件访问权限」时静默 0 弹窗完成批量同步，未授权时在 Android 11+ 自动合并为单次批量 `MediaStore.createWriteRequest` 授权（杜绝逐张弹窗）。
+- **三态双账本同步对账（Room v2 → v3 无损迁移）**：引入 `UNSYNCED / SYNCED / OUT_OF_SYNC` 三态同步状态与原始相对路径记录；已同步照片改类、重命名或删除分类后自动标为待更新同步，重新扫描亦能识别系统相册内的外部移动与逐条可重试撤销。
+- **Android 11+ 系统回收站安全清理与扫描性能修复**：重复清理改用单次批量 `MediaStore.createTrashRequest`「移入回收站（30 天可恢复）」取代不可逆物理删除；修复扫描期间重复图 `O(N²)` 聚类频繁触发问题，改为扫描结束后单次计算。
+
 ## v1.2.1 极简体验打磨
 
 - **首页顶栏方案 C 极简收口**：未开启云端识别时隐藏首页 AI 胶囊，开启后仅以克制的「云端识别」状态徽章呈现；全局统一「智能识别 / 云端识别」自然中文文案，去除英文标签与技术术语。
@@ -67,10 +73,10 @@
 
 ## 下载与安装（Releases）
 
-1. 前往 [**GitHub Releases**](https://github.com/fayfi/PhotoOrganizer/releases) 下载最新正式签名 APK（例如 `PhotoOrganizer-v1.2.1-release.apk`），或直接在应用内「设置 → 检查更新」一键检测并下载。
+1. 前往 [**GitHub Releases**](https://github.com/fayfi/PhotoOrganizer/releases) 下载最新正式签名 APK（例如 `PhotoOrganizer-v1.2.2-release.apk`），或直接在应用内「设置 → 检查更新」一键检测并下载。
 2. 在 Android 手机或平板上直接点击安装（首次需在系统设置中允许「安装未知应用」），或使用 ADB 安装：
    ```bash
-   adb install -r PhotoOrganizer-v1.2.1-release.apk
+   adb install -r PhotoOrganizer-v1.2.2-release.apk
    ```
    > **从 v1.0 / v1.1 Debug 版升级提示**：v1.2.0 起切换为固定正式签名，首次升级需先卸载旧版 Debug APK 再安装；从 v1.2.0 起后续版本均支持无缝覆盖升级。
 3. **权限说明**：
