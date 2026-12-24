@@ -21,7 +21,9 @@ data class SubCategoryStats(
 data class IndexedPhotoStamp(
     val mediaId: Long,
     val filePath: String,
-    val lastAnalyzedModifiedSec: Long
+    val folderPath: String,
+    val lastAnalyzedModifiedSec: Long,
+    val syncStatus: String
 )
 
 data class SyncBatchSummary(
@@ -52,25 +54,31 @@ interface PhotoDao {
     @Query("SELECT COUNT(*) FROM photos")
     fun observeTotalCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM photos WHERE syncStatus = 'VIRTUAL'")
+    @Query("SELECT COUNT(*) FROM photos WHERE syncStatus IN ('UNSYNCED', 'OUT_OF_SYNC', 'VIRTUAL')")
     fun observePendingSyncCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM photos WHERE syncStatus = 'VIRTUAL' AND reviewStatus = 'CONFIRMED'")
+    @Query("SELECT COUNT(*) FROM photos WHERE syncStatus IN ('UNSYNCED', 'OUT_OF_SYNC', 'VIRTUAL') AND reviewStatus = 'CONFIRMED'")
     fun observeConfirmedPendingSyncCount(): Flow<Int>
 
-    @Query("SELECT mediaId, filePath, lastAnalyzedModifiedSec FROM photos")
+    @Query("SELECT COUNT(*) FROM photos WHERE syncStatus = 'OUT_OF_SYNC' AND reviewStatus = 'CONFIRMED'")
+    fun observeConfirmedOutOfSyncCount(): Flow<Int>
+
+    @Query("SELECT mediaId, filePath, folderPath, lastAnalyzedModifiedSec, syncStatus FROM photos")
     suspend fun getAllIndexedStamps(): List<IndexedPhotoStamp>
 
     @Query(
         """
         SELECT mainCategory,
                COUNT(*) AS totalCount,
-               SUM(CASE WHEN syncStatus = 'VIRTUAL' THEN 1 ELSE 0 END) AS pendingSyncCount
+               SUM(CASE WHEN syncStatus IN ('UNSYNCED', 'OUT_OF_SYNC', 'VIRTUAL') THEN 1 ELSE 0 END) AS pendingSyncCount
         FROM photos
         GROUP BY mainCategory
         """
     )
     fun observeMainCategoryStats(): Flow<List<MainCategoryStats>>
+
+    @Query("SELECT * FROM photos WHERE mainCategory = :mainCategory ORDER BY dateTakenMs DESC")
+    suspend fun getByMainCategoryOnce(mainCategory: String): List<PhotoEntity>
 
     @Query("SELECT * FROM photos WHERE mainCategory = :mainCategory ORDER BY dateTakenMs DESC")
     fun observeByMainCategory(mainCategory: String): Flow<List<PhotoEntity>>
@@ -166,14 +174,14 @@ interface PhotoDao {
     )
     fun observeCloudCandidateCount(threshold: Float): Flow<Int>
 
-    @Query("SELECT * FROM photos WHERE syncStatus = 'VIRTUAL' ORDER BY dateTakenMs DESC")
-    suspend fun getVirtualPhotos(): List<PhotoEntity>
+    @Query("SELECT * FROM photos WHERE syncStatus IN ('UNSYNCED', 'OUT_OF_SYNC', 'VIRTUAL') ORDER BY dateTakenMs DESC")
+    suspend fun getPendingSyncPhotos(): List<PhotoEntity>
 
-    @Query("SELECT * FROM photos WHERE syncStatus = 'VIRTUAL' AND reviewStatus = 'CONFIRMED' ORDER BY dateTakenMs DESC")
-    suspend fun getConfirmedVirtualPhotos(): List<PhotoEntity>
+    @Query("SELECT * FROM photos WHERE syncStatus IN ('UNSYNCED', 'OUT_OF_SYNC', 'VIRTUAL') AND reviewStatus = 'CONFIRMED' ORDER BY dateTakenMs DESC")
+    suspend fun getConfirmedPendingSyncPhotos(): List<PhotoEntity>
 
-    @Query("SELECT * FROM photos WHERE syncStatus = 'VIRTUAL' AND mainCategory = :mainCategory ORDER BY dateTakenMs DESC")
-    suspend fun getVirtualPhotosForCategory(mainCategory: String): List<PhotoEntity>
+    @Query("SELECT * FROM photos WHERE syncStatus IN ('UNSYNCED', 'OUT_OF_SYNC', 'VIRTUAL') AND mainCategory = :mainCategory ORDER BY dateTakenMs DESC")
+    suspend fun getPendingSyncPhotosForCategory(mainCategory: String): List<PhotoEntity>
 
     @Query("DELETE FROM photos WHERE mediaId IN (:mediaIds)")
     suspend fun deleteByIds(mediaIds: List<Long>)
@@ -187,7 +195,8 @@ interface PhotoDao {
             classificationSource = 'MANUAL',
             classificationReason = '用户手动分类',
             ocrSearchTokens = :searchTokens,
-            reviewStatus = 'CONFIRMED'
+            reviewStatus = 'CONFIRMED',
+            syncStatus = :syncStatus
         WHERE mediaId = :mediaId
         """
     )
@@ -195,7 +204,8 @@ interface PhotoDao {
         mediaId: Long,
         mainCategory: String,
         subCategory: String,
-        searchTokens: String
+        searchTokens: String,
+        syncStatus: String
     )
 
     @Query(
@@ -218,7 +228,17 @@ interface PhotoDao {
     @Query("UPDATE photos SET reviewStatus = 'CONFIRMED' WHERE reviewStatus = 'PENDING'")
     suspend fun confirmAllPending(): Int
 
-    @Query("UPDATE photos SET mainCategory = :newMain WHERE mainCategory = :oldMain")
+    @Query(
+        """
+        UPDATE photos
+        SET mainCategory = :newMain,
+            syncStatus = CASE
+                WHEN syncStatus = 'SYNCED' AND mainCategory != :newMain THEN 'OUT_OF_SYNC'
+                ELSE syncStatus
+            END
+        WHERE mainCategory = :oldMain
+        """
+    )
     suspend fun renameMainCategory(oldMain: String, newMain: String)
 
     @Query(
@@ -226,7 +246,11 @@ interface PhotoDao {
         UPDATE photos
         SET mainCategory = '未分类',
             subCategory = '',
-            reviewStatus = 'PENDING'
+            reviewStatus = 'PENDING',
+            syncStatus = CASE
+                WHEN syncStatus = 'SYNCED' THEN 'OUT_OF_SYNC'
+                ELSE syncStatus
+            END
         WHERE mainCategory = :mainCategory
         """
     )
@@ -235,13 +259,54 @@ interface PhotoDao {
     @Query("UPDATE photos SET isPrivateLocalOnly = :isPrivate, privacyReason = :reason WHERE mediaId = :mediaId")
     suspend fun updatePrivacyFlag(mediaId: Long, isPrivate: Boolean, reason: String?)
 
-    @Query("UPDATE photos SET syncStatus = :status, filePath = :newPath, syncedPath = :syncedPath, folderPath = :newFolder WHERE mediaId = :mediaId")
+    @Query(
+        """
+        UPDATE photos
+        SET syncStatus = :status,
+            filePath = :newPath,
+            syncedPath = :syncedPath,
+            folderPath = :newFolder,
+            fileName = :newFileName,
+            originalRelativePath = :originalRelativePath,
+            dateModifiedSec = :dateModifiedSec,
+            lastAnalyzedModifiedSec = :lastAnalyzedModifiedSec
+        WHERE mediaId = :mediaId
+        """
+    )
     suspend fun updateSyncLocation(
         mediaId: Long,
         status: String,
         newPath: String,
         syncedPath: String?,
-        newFolder: String
+        newFolder: String,
+        newFileName: String,
+        originalRelativePath: String?,
+        dateModifiedSec: Long,
+        lastAnalyzedModifiedSec: Long
+    )
+
+    @Query(
+        """
+        UPDATE photos
+        SET filePath = :newPath,
+            contentUri = :contentUri,
+            fileName = :fileName,
+            folderPath = :newFolder,
+            syncStatus = :syncStatus,
+            syncedPath = :syncedPath,
+            originalRelativePath = :originalRelativePath
+        WHERE mediaId = :mediaId
+        """
+    )
+    suspend fun updateExternalLocation(
+        mediaId: Long,
+        newPath: String,
+        contentUri: String,
+        fileName: String,
+        newFolder: String,
+        syncStatus: String,
+        syncedPath: String?,
+        originalRelativePath: String?
     )
 }
 
@@ -291,6 +356,9 @@ interface SyncHistoryDao {
 
     @Query("UPDATE sync_history SET isReverted = 1 WHERE batchId = :batchId")
     suspend fun markBatchReverted(batchId: String)
+
+    @Query("UPDATE sync_history SET isReverted = 1 WHERE id IN (:recordIds)")
+    suspend fun markRecordsReverted(recordIds: List<Long>)
 
     @Query(
         """

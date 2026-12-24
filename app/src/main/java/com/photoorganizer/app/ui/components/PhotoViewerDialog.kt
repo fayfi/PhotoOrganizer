@@ -535,12 +535,17 @@ private fun PhotoDetailsBottomSheet(
 
             // 2. 同步状态
             DetailSectionCard(title = "同步状态") {
-                val isSynced = photo.syncStatus == SyncStatus.SYNCED
+                val isSyncedOrOutOfSync = photo.syncStatus == SyncStatus.SYNCED ||
+                    photo.syncStatus == SyncStatus.OUT_OF_SYNC
                 DetailKeyValueRow(
                     label = "当前状态",
-                    value = if (isSynced) "已同步至系统相册" else "仅在应用内整理"
+                    value = when (photo.syncStatus) {
+                        SyncStatus.SYNCED -> "已同步至系统相册"
+                        SyncStatus.OUT_OF_SYNC -> "分类已变更，待同步更新系统相册"
+                        else -> "仅在应用内整理"
+                    }
                 )
-                if (isSynced) {
+                if (isSyncedOrOutOfSync) {
                     DetailKeyValueRow(
                         label = "系统相册位置",
                         value = displaySyncedPath

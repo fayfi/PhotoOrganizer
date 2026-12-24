@@ -111,6 +111,7 @@ fun AlbumsScreen(
     allPhotos: List<PhotoEntity>,
     totalCount: Int,
     confirmedPendingSyncCount: Int,
+    confirmedOutOfSyncCount: Int = 0,
     scanProgress: ScanProgress,
     cloudConfig: CloudConfig,
     onOpenAiEngine: () -> Unit,
@@ -221,6 +222,7 @@ fun AlbumsScreen(
                         selectedMainCategory = if (reviewingPhoto == null) activeMainForLandscape else null,
                         totalCount = totalCount,
                         confirmedPendingSyncCount = confirmedPendingSyncCount,
+                        confirmedOutOfSyncCount = confirmedOutOfSyncCount,
                         isScanning = scanProgress.isScanning,
                         onStartScan = onStartScan,
                         onSelectInboxPhoto = { photo -> reviewingInboxPhotoId = photo.mediaId },
@@ -361,6 +363,7 @@ fun AlbumsScreen(
                 visibleCards = visibleCards,
                 totalCount = totalCount,
                 confirmedPendingSyncCount = confirmedPendingSyncCount,
+                confirmedOutOfSyncCount = confirmedOutOfSyncCount,
                 isScanning = scanProgress.isScanning,
                 onStartScan = onStartScan,
                 onConfirmPendingPhoto = onConfirmPendingPhoto,
@@ -501,12 +504,18 @@ private fun HomeTopBar(
 @Composable
 private fun Solution3ConfirmedSyncStrip(
     confirmedPendingSyncCount: Int,
+    confirmedOutOfSyncCount: Int,
     enabled: Boolean,
     onSyncConfirmed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (confirmedPendingSyncCount <= 0) return
     val colors = EditorialTheme.colors
+    val stripCopy = if (confirmedOutOfSyncCount > 0) {
+        "有 $confirmedPendingSyncCount 张照片待同步更新系统相册 ›"
+    } else {
+        "已确认 $confirmedPendingSyncCount 张新图 · 写入系统相册 ›"
+    }
     Surface(
         color = colors.accentSoft,
         shape = RoundedCornerShape(12.dp),
@@ -535,7 +544,7 @@ private fun Solution3ConfirmedSyncStrip(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = "已确认 $confirmedPendingSyncCount 张新图 · 写入系统相册 ›",
+                    text = stripCopy,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.accent,
@@ -558,6 +567,7 @@ private fun PortraitSchemeCFeed(
     visibleCards: List<MainCategoryCardModel>,
     totalCount: Int,
     confirmedPendingSyncCount: Int,
+    confirmedOutOfSyncCount: Int,
     isScanning: Boolean,
     onStartScan: () -> Unit,
     onConfirmPendingPhoto: (Long) -> Unit,
@@ -762,6 +772,7 @@ private fun PortraitSchemeCFeed(
             item(key = "solution3_sync_strip") {
                 Solution3ConfirmedSyncStrip(
                     confirmedPendingSyncCount = confirmedPendingSyncCount,
+                    confirmedOutOfSyncCount = confirmedOutOfSyncCount,
                     enabled = !isScanning,
                     onSyncConfirmed = onSyncConfirmed
                 )
@@ -853,6 +864,7 @@ private fun LandscapeMasterFeed(
     selectedMainCategory: String?,
     totalCount: Int,
     confirmedPendingSyncCount: Int,
+    confirmedOutOfSyncCount: Int,
     isScanning: Boolean,
     onStartScan: () -> Unit,
     onSelectInboxPhoto: (PhotoEntity) -> Unit,
@@ -1047,6 +1059,7 @@ private fun LandscapeMasterFeed(
             item(key = "landscape_solution3_sync") {
                 Solution3ConfirmedSyncStrip(
                     confirmedPendingSyncCount = confirmedPendingSyncCount,
+                    confirmedOutOfSyncCount = confirmedOutOfSyncCount,
                     enabled = !isScanning,
                     onSyncConfirmed = onSyncConfirmed
                 )
@@ -1878,7 +1891,10 @@ private fun AlbumDetailPane(
         DynamicSubTagAggregator.shouldShowChipBar(mainCategory, dynamicSubTags)
     }
     val pendingInThisMain = remember(allPhotosInMain) {
-        allPhotosInMain.count { it.syncStatus == SyncStatus.VIRTUAL }
+        allPhotosInMain.count { SyncStatus.isPendingSync(it.syncStatus) }
+    }
+    val outOfSyncInThisMain = remember(allPhotosInMain) {
+        allPhotosInMain.count { it.syncStatus == SyncStatus.OUT_OF_SYNC }
     }
 
     // If the currently selected sub-tag disappeared (e.g. edited away), reset cleanly to "全部"
@@ -1989,7 +2005,11 @@ private fun AlbumDetailPane(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                text = if (pendingInThisMain > 0) "同步此相册 ($pendingInThisMain 张)" else "此相册已全部同步",
+                                text = when {
+                                    outOfSyncInThisMain > 0 -> "同步更新此相册 ($pendingInThisMain 张)"
+                                    pendingInThisMain > 0 -> "同步此相册 ($pendingInThisMain 张)"
+                                    else -> "此相册已全部同步"
+                                },
                                 color = if (pendingInThisMain > 0) colors.ink else colors.muted
                             )
                         },

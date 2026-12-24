@@ -1,5 +1,29 @@
 package com.photoorganizer.app.domain.dedup
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+
+/**
+ * Gates O(N^2) duplicate/similar clustering so it NEVER thrashes during active scans.
+ * While [isScanningFlow] is true, intermediate Room upsert emissions are suppressed;
+ * once scanning finishes (transitions to false), the latest snapshot is emitted once.
+ */
+object DuplicateRecomputeGate {
+    fun gatedSnapshots(
+        itemsFlow: Flow<List<PhotoSimilarityItem>>,
+        isScanningFlow: Flow<Boolean>
+    ): Flow<List<PhotoSimilarityItem>> = combine(
+        itemsFlow,
+        isScanningFlow.distinctUntilChanged()
+    ) { items, isScanning ->
+        if (isScanning) null else items
+    }
+        .filterNotNull()
+        .distinctUntilChanged()
+}
+
 /**
  * Lightweight projection for duplicate and near-duplicate clustering.
  * Pure Kotlin so it is directly unit-testable without Android dependencies.

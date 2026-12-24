@@ -1,6 +1,8 @@
 package com.photoorganizer.app.ui
 
 import android.app.Application
+import android.app.PendingIntent
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.photoorganizer.app.BuildConfig
@@ -9,6 +11,7 @@ import com.photoorganizer.app.data.db.CategoryDefinitionEntity
 import com.photoorganizer.app.data.db.PhotoEntity
 import com.photoorganizer.app.data.db.ReviewStatus
 import com.photoorganizer.app.data.db.SyncBatchSummary
+import com.photoorganizer.app.data.db.SyncStatus
 import com.photoorganizer.app.data.prefs.AppSettings
 import com.photoorganizer.app.domain.classifier.CategoryPresetPack
 import com.photoorganizer.app.domain.classifier.CategoryTaxonomyHelper
@@ -19,10 +22,12 @@ import com.photoorganizer.app.domain.cloud.CloudConfig
 import com.photoorganizer.app.domain.cloud.CloudConnectionTestResult
 import com.photoorganizer.app.domain.cloud.CloudStrategyMode
 import com.photoorganizer.app.domain.dedup.DuplicateGroup
+import com.photoorganizer.app.domain.dedup.DuplicateRecomputeGate
 import com.photoorganizer.app.domain.dedup.PhotoSimilarityItem
 import com.photoorganizer.app.domain.dedup.SimilarityGrouper
 import com.photoorganizer.app.domain.scanner.IncrementalScanWorker
 import com.photoorganizer.app.domain.scanner.ScanProgress
+import com.photoorganizer.app.domain.sync.SyncStateReconciler
 import com.photoorganizer.app.domain.triage.TriageEngine
 import com.photoorganizer.app.domain.update.ReleaseInfo
 import com.photoorganizer.app.domain.update.UpdateCheckResult
@@ -38,6 +43,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -67,6 +73,27 @@ sealed interface UpdateCheckUiState {
     data class UpdateAvailable(val currentVersion: String, val release: ReleaseInfo) : UpdateCheckUiState
     data class Error(val message: String) : UpdateCheckUiState
 }
+
+sealed interface PendingMediaConsentAction {
+    data class SyncSystemAlbums(
+        val mainCategoryFilter: String?,
+        val confirmedOnly: Boolean
+    ) : PendingMediaConsentAction
+
+    data class UndoSyncBatch(
+        val batchId: String?
+    ) : PendingMediaConsentAction
+
+    data class TrashPhotos(
+        val mediaIds: List<Long>,
+        val alreadyCleanedCount: Int
+    ) : PendingMediaConsentAction
+}
+
+data class PendingMediaConsentRequest(
+    val pendingIntent: PendingIntent,
+    val action: PendingMediaConsentAction
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -111,6 +138,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     val confirmedPendingSyncCount: StateFlow<Int> = photoDao.observeConfirmedPendingSyncCount().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = 0
+    )
+
+    val confirmedOutOfSyncCount: StateFlow<Int> = photoDao.observeConfirmedOutOfSyncCount().stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = 0
@@ -161,7 +194,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             MainCategoryCardModel(
                 mainCategory = main,
                 totalCount = list.size,
-                pendingSyncCount = list.count { it.syncStatus == "VIRTUAL" },
+                pendingSyncCount = list.count { SyncStatus.isPendingSync(it.syncStatus) },
                 previewPhotos = list.take(4),
                 isEnabled = enabledByMain[main] ?: true
             )
@@ -247,23 +280,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             initialValue = emptyList()
         )
 
-    // Duplicate & similar grouping state
-    val duplicatesState: StateFlow<DuplicateSummaryState> = allPhotos
-        .map { photos ->
-            val items = photos.map {
-                PhotoSimilarityItem(
-                    mediaId = it.mediaId,
-                    filePath = it.filePath,
-                    contentUri = it.contentUri,
-                    fileName = it.fileName,
-                    fileSize = it.fileSize,
-                    width = it.width,
-                    height = it.height,
-                    dateTakenMs = it.dateTakenMs,
-                    md5Hash = it.md5Hash,
-                    dHash = it.dHash
-                )
-            }
+    // Duplicate & similar grouping state — gated on !isScanning so O(N^2) clustering
+    // never thrashes during active Room upsert loops; runs once after scan finishes.
+    val duplicatesState: StateFlow<DuplicateSummaryState> = DuplicateRecomputeGate
+        .gatedSnapshots(
+            itemsFlow = allPhotos.map { photos ->
+                photos.map {
+                    PhotoSimilarityItem(
+                        mediaId = it.mediaId,
+                        filePath = it.filePath,
+                        contentUri = it.contentUri,
+                        fileName = it.fileName,
+                        fileSize = it.fileSize,
+                        width = it.width,
+                        height = it.height,
+                        dateTakenMs = it.dateTakenMs,
+                        md5Hash = it.md5Hash,
+                        dHash = it.dHash
+                    )
+                }
+            },
+            isScanningFlow = scanProgress.map { it.isScanning }
+        )
+        .mapLatest { items ->
             val exact = SimilarityGrouper.groupExactDuplicates(items)
             val exactDuplicateDeleteIds = exact.flatMap { it.defaultSelectedDeleteIds }.toSet()
             val similar = SimilarityGrouper.groupSimilarPhotos(
@@ -297,6 +336,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private val _pendingMediaConsent = MutableStateFlow<PendingMediaConsentRequest?>(null)
+    val pendingMediaConsent: StateFlow<PendingMediaConsentRequest?> = _pendingMediaConsent.asStateFlow()
 
     fun consumeSnackbar() {
         _snackbarMessage.value = null
@@ -425,23 +467,107 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncToSystemAlbums(mainCategoryFilter: String? = null) {
         viewModelScope.launch {
-            val result = app.syncManager.syncToSystemAlbums(mainCategoryFilter)
-            _snackbarMessage.value = result.message
+            val result = app.syncManager.syncToSystemAlbums(mainCategoryFilter = mainCategoryFilter)
+            handleSyncOrConsentResult(
+                result = result,
+                retryAction = PendingMediaConsentAction.SyncSystemAlbums(
+                    mainCategoryFilter = mainCategoryFilter,
+                    confirmedOnly = false
+                )
+            )
         }
     }
 
     fun syncConfirmedToSystemAlbums() {
         viewModelScope.launch {
             val result = app.syncManager.syncToSystemAlbums(mainCategoryFilter = null, confirmedOnly = true)
-            _snackbarMessage.value = result.message
+            handleSyncOrConsentResult(
+                result = result,
+                retryAction = PendingMediaConsentAction.SyncSystemAlbums(
+                    mainCategoryFilter = null,
+                    confirmedOnly = true
+                )
+            )
         }
     }
 
     fun undoSync(batchId: String? = null) {
         viewModelScope.launch {
-            val result = app.syncManager.undoSyncBatch(batchId)
+            val result = app.syncManager.undoSyncBatch(batchId = batchId)
+            handleSyncOrConsentResult(
+                result = result,
+                retryAction = PendingMediaConsentAction.UndoSyncBatch(batchId = batchId)
+            )
+        }
+    }
+
+    private fun handleSyncOrConsentResult(
+        result: com.photoorganizer.app.domain.sync.SyncActionResult,
+        retryAction: PendingMediaConsentAction
+    ) {
+        if (result.pendingWriteConsentUris.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val pi = app.syncManager.createBatchWriteRequest(result.pendingWriteConsentUris)
+                _pendingMediaConsent.value = PendingMediaConsentRequest(
+                    pendingIntent = pi,
+                    action = retryAction
+                )
+            }.onFailure {
+                _snackbarMessage.value = "无法发起系统相册写入授权，请在设置中开启所有文件访问权限"
+            }
+            return
+        }
+        if (result.message.isNotBlank()) {
             _snackbarMessage.value = result.message
         }
+    }
+
+    fun onMediaConsentResult(approved: Boolean) {
+        val request = _pendingMediaConsent.value ?: return
+        _pendingMediaConsent.value = null
+        viewModelScope.launch {
+            when (val action = request.action) {
+                is PendingMediaConsentAction.TrashPhotos -> {
+                    if (approved) {
+                        val result = app.syncManager.completeTrashAfterConsent(
+                            requestedMediaIds = action.mediaIds,
+                            alreadyCleanedCount = action.alreadyCleanedCount
+                        )
+                        _snackbarMessage.value = result.message
+                    } else {
+                        _snackbarMessage.value = "已取消移入回收站"
+                    }
+                }
+                is PendingMediaConsentAction.SyncSystemAlbums -> {
+                    if (approved) {
+                        val result = app.syncManager.syncToSystemAlbums(
+                            mainCategoryFilter = action.mainCategoryFilter,
+                            confirmedOnly = action.confirmedOnly,
+                            skipPermissionPrecheck = true
+                        )
+                        _snackbarMessage.value = result.message
+                    } else {
+                        _snackbarMessage.value = "已取消系统相册同步"
+                    }
+                }
+                is PendingMediaConsentAction.UndoSyncBatch -> {
+                    if (approved) {
+                        val result = app.syncManager.undoSyncBatch(
+                            batchId = action.batchId,
+                            skipPermissionPrecheck = true
+                        )
+                        _snackbarMessage.value = result.message
+                    } else {
+                        _snackbarMessage.value = "已取消撤销同步"
+                    }
+                }
+            }
+        }
+    }
+
+    fun onMediaConsentLaunchFailed() {
+        _pendingMediaConsent.value = null
+        _snackbarMessage.value = "无法打开系统授权弹窗，请稍后重试"
     }
 
     fun reassignPhotoCategory(photo: PhotoEntity, newMain: String, newSub: String) {
@@ -454,7 +580,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 photo.ocrText,
                 photo.imageLabels
             )
-            photoDao.updateManualCategory(photo.mediaId, newMain, newSub, tokens)
+            val nextSyncStatus = SyncStateReconciler.afterCategoryChange(
+                currentSyncStatus = photo.syncStatus,
+                syncedPath = photo.syncedPath,
+                newMainCategory = newMain
+            )
+            photoDao.updateManualCategory(photo.mediaId, newMain, newSub, tokens, nextSyncStatus)
             _snackbarMessage.value = "已归入「$newMain」"
         }
     }
@@ -521,8 +652,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deletePhotosByIds(mediaIds: Set<Long>) {
         viewModelScope.launch {
             val targets = allPhotos.value.filter { it.mediaId in mediaIds }
-            val result = app.syncManager.deletePhotos(targets)
-            _snackbarMessage.value = result.message
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val prep = app.syncManager.prepareTrashRequest(targets)
+                if (prep.pendingIntent != null) {
+                    _pendingMediaConsent.value = PendingMediaConsentRequest(
+                        pendingIntent = prep.pendingIntent,
+                        action = PendingMediaConsentAction.TrashPhotos(
+                            mediaIds = prep.requestedMediaIds,
+                            alreadyCleanedCount = prep.alreadyMissingCleanedCount
+                        )
+                    )
+                } else if (!prep.message.isNullOrBlank()) {
+                    _snackbarMessage.value = prep.message
+                }
+            } else {
+                val result = app.syncManager.deletePhotosLegacy(targets)
+                _snackbarMessage.value = result.message
+            }
         }
     }
 
@@ -587,7 +733,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val cleanNew = newMain.trim()
             if (cleanNew.isEmpty() || cleanNew == oldMain) return@launch
             categoryDao.renameMainCategory(oldMain, cleanNew)
-            photoDao.renameMainCategory(oldMain, cleanNew)
+            val affected = photoDao.getByMainCategoryOnce(oldMain)
+            for (photo in affected) {
+                val nextSyncStatus = SyncStateReconciler.afterCategoryChange(
+                    currentSyncStatus = photo.syncStatus,
+                    syncedPath = photo.syncedPath,
+                    newMainCategory = cleanNew
+                )
+                photoDao.update(
+                    photo.copy(
+                        mainCategory = cleanNew,
+                        syncStatus = nextSyncStatus
+                    )
+                )
+            }
             if (_selectedMainCategory.value == oldMain) {
                 _selectedMainCategory.value = cleanNew
             }
