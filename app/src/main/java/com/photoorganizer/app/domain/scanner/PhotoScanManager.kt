@@ -23,6 +23,7 @@ import com.photoorganizer.app.domain.cloud.CloudStrategyMode
 import com.photoorganizer.app.domain.cloud.CloudVisionClient
 import com.photoorganizer.app.domain.cloud.ContactSheetBuilder
 import com.photoorganizer.app.domain.sync.SyncStateReconciler
+import com.photoorganizer.app.domain.triage.ConfidenceRouter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +32,57 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class ReusedMd5Classification(
+    val ocrText: String,
+    val imageLabels: String,
+    val mainCategory: String,
+    val subCategory: String,
+    val confidence: Float,
+    val classificationSource: String,
+    val classificationReason: String,
+    val isPrivateLocalOnly: Boolean,
+    val privacyReason: String?,
+    val dHash: Long?,
+    val sourceAppPkg: String?,
+    val sourceAppLabel: String?
+)
+
+/**
+ * Pure helper for exact-MD5 scan dedup optimization: reuses prior OCR, image labels,
+ * category, confidence, and privacy flags instead of repeating ML Kit / Cloud work.
+ */
+object Md5ScanReuseHelper {
+    fun buildReusedClassification(
+        reuseSource: PhotoEntity,
+        currentFileName: String,
+        currentFilePath: String
+    ): ReusedMd5Classification {
+        val ruleSignal = RuleClassifier.analyze(currentFileName, currentFilePath)
+        val sourceCode = if (reuseSource.classificationSource == ClassificationSource.MANUAL.code) {
+            ClassificationSource.LOCAL_AI.code
+        } else {
+            reuseSource.classificationSource
+        }
+        return ReusedMd5Classification(
+            ocrText = reuseSource.ocrText,
+            imageLabels = reuseSource.imageLabels,
+            mainCategory = reuseSource.mainCategory,
+            subCategory = reuseSource.subCategory,
+            confidence = reuseSource.confidence,
+            classificationSource = sourceCode,
+            classificationReason = reuseSource.classificationReason.ifBlank { "同内容复用归类" },
+            isPrivateLocalOnly = reuseSource.isPrivateLocalOnly,
+            privacyReason = reuseSource.privacyReason,
+            dHash = reuseSource.dHash,
+            sourceAppPkg = ruleSignal.sourceAppPkg ?: reuseSource.sourceAppPkg,
+            sourceAppLabel = ruleSignal.sourceAppLabel ?: reuseSource.sourceAppLabel
+        )
+    }
+}
 
 data class ScanProgress(
     val isScanning: Boolean = false,
@@ -147,6 +199,9 @@ class PhotoScanManager(
             }
 
             if (toProcess.isEmpty()) {
+                if (!settings.hasCompletedInitialScan && discovered.isNotEmpty()) {
+                    settingsRepository.setHasCompletedInitialScan(true)
+                }
                 val summary = if (relocatedCount > 0) {
                     "扫描完成：共 ${discovered.size} 张，路径同步更新 $relocatedCount 张（跳过 $skipped 张）"
                 } else {
@@ -165,15 +220,29 @@ class PhotoScanManager(
                 return@withContext done
             }
 
+            val isColdStart = ConfidenceRouter.isColdStartScan(
+                hasCompletedInitialScan = settings.hasCompletedInitialScan,
+                newPhotoCount = toProcess.size
+            )
+            val scanBatchId = "auto_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val enabledMainCategories = activeRules.map { it.mainCategory }.toSet()
+
             var processedCount = 0
             var newlyIndexed = 0
+            var autoConfirmedCount = 0
+            var md5ReusedCount = 0
             val newlySavedPhotos = mutableListOf<PhotoEntity>()
+            val batchByMd5 = HashMap<String, PhotoEntity>()
 
             for (item in toProcess) {
                 processedCount++
                 _progress.value = ScanProgress(
                     isScanning = true,
-                    phase = "正在识别照片 ($processedCount/${toProcess.size})",
+                    phase = if (isColdStart) {
+                        "首次整理识别中 ($processedCount/${toProcess.size})"
+                    } else {
+                        "正在识别新照片 ($processedCount/${toProcess.size})"
+                    },
                     processed = processedCount,
                     total = toProcess.size,
                     currentFileName = item.fileName,
@@ -182,89 +251,189 @@ class PhotoScanManager(
                 )
 
                 val existingEntity = photoDao.getById(item.mediaId)
-                val localAnalysis = analyzer.analyze(item.filePath, item.contentUri)
-
-                val classification = HybridClassifier.classify(
-                    input = ClassificationInput(
-                        fileName = item.fileName,
-                        filePath = item.filePath,
-                        ocrText = localAnalysis.ocrText,
-                        imageLabels = localAnalysis.imageLabels,
-                        hasCameraExif = localAnalysis.hasCameraExif
-                    ),
-                    rules = activeRules,
-                    privacyShieldEnabled = settings.privacyShieldEnabled
-                )
-
-                // Preserve manual categorization if the user already reassigned this photo
                 val keepManual = existingEntity?.classificationSource == ClassificationSource.MANUAL.code
-                val finalMain = if (keepManual) existingEntity!!.mainCategory else classification.mainCategory
-                val finalSub = if (keepManual) existingEntity!!.subCategory else classification.dynamicSubTag
-                val finalConf = if (keepManual) 1.0f else classification.confidence
-                val finalSource = if (keepManual) ClassificationSource.MANUAL.code else classification.source.code
-                val finalReason = if (keepManual) existingEntity!!.classificationReason else classification.reason
 
-                val reviewStatus = when {
-                    keepManual -> ReviewStatus.CONFIRMED
-                    existingEntity?.reviewStatus == ReviewStatus.CONFIRMED && !forceReanalyze -> ReviewStatus.CONFIRMED
-                    else -> ReviewStatus.PENDING
+                // Exact-MD5 dedup optimization: reuse OCR/labels/category from identical photo in DB or current batch
+                val md5 = analyzer.computeMd5(item.filePath, item.contentUri)
+                val md5ReuseSource = if (!md5.isNullOrBlank()) {
+                    batchByMd5[md5] ?: photoDao.findFirstByMd5(md5)?.takeIf {
+                        !forceReanalyze || it.mediaId != item.mediaId
+                    }
+                } else {
+                    null
                 }
 
-                val reconciledLocation = SyncStateReconciler.reconcileScannedLocation(
-                    existingOriginalRelativePath = existingEntity?.originalRelativePath,
-                    filePath = item.filePath,
-                    folderPath = item.folderPath,
-                    finalMainCategory = finalMain
-                )
+                val entity: PhotoEntity = if (md5ReuseSource != null) {
+                    md5ReusedCount++
+                    val reused = Md5ScanReuseHelper.buildReusedClassification(
+                        reuseSource = md5ReuseSource,
+                        currentFileName = item.fileName,
+                        currentFilePath = item.filePath
+                    )
+                    val finalMain = if (keepManual) existingEntity!!.mainCategory else reused.mainCategory
+                    val finalSub = if (keepManual) existingEntity!!.subCategory else reused.subCategory
+                    val finalConf = if (keepManual) 1.0f else reused.confidence
+                    val finalSource = if (keepManual) ClassificationSource.MANUAL.code else reused.classificationSource
+                    val finalReason = if (keepManual) existingEntity!!.classificationReason else reused.classificationReason
 
-                val searchTokens = CjkTokenizer.buildSearchTokens(
-                    item.fileName,
-                    classification.sourceAppLabel,
-                    finalMain,
-                    finalSub,
-                    localAnalysis.ocrText,
-                    localAnalysis.imageLabels.joinToString(" ")
-                )
+                    val decision = ConfidenceRouter.routeOnScan(
+                        mainCategory = finalMain,
+                        confidence = finalConf,
+                        isManual = keepManual,
+                        existingReviewStatus = existingEntity?.reviewStatus,
+                        existingAutoBatchId = existingEntity?.autoConfirmedBatchId,
+                        forceReanalyze = forceReanalyze,
+                        scanBatchId = scanBatchId,
+                        enabledMainCategories = enabledMainCategories
+                    )
+                    if (decision.reviewStatus == ReviewStatus.AUTO_CONFIRMED && decision.autoConfirmedBatchId == scanBatchId) {
+                        autoConfirmedCount++
+                    }
 
-                val entity = PhotoEntity(
-                    mediaId = item.mediaId,
-                    filePath = item.filePath,
-                    contentUri = item.contentUri,
-                    fileName = item.fileName,
-                    folderPath = item.folderPath,
-                    fileSize = item.fileSize,
-                    width = item.width,
-                    height = item.height,
-                    dateAddedSec = item.dateAddedSec,
-                    dateModifiedSec = item.dateModifiedSec,
-                    dateTakenMs = item.dateTakenMs,
-                    mimeType = item.mimeType,
-                    sourceAppPkg = classification.sourceAppPkg,
-                    sourceAppLabel = classification.sourceAppLabel,
-                    mainCategory = finalMain,
-                    subCategory = finalSub,
-                    confidence = finalConf,
-                    classificationSource = finalSource,
-                    classificationReason = finalReason,
-                    ocrText = localAnalysis.ocrText,
-                    ocrSearchTokens = searchTokens,
-                    imageLabels = localAnalysis.imageLabels.joinToString(", "),
-                    isPrivateLocalOnly = existingEntity?.isPrivateLocalOnly ?: classification.isPrivateLocalOnly,
-                    privacyReason = existingEntity?.privacyReason ?: classification.privacyReason,
-                    md5Hash = localAnalysis.md5Hash,
-                    dHash = localAnalysis.dHash,
-                    syncStatus = reconciledLocation.syncStatus,
-                    syncedPath = reconciledLocation.syncedPath,
-                    originalRelativePath = reconciledLocation.originalRelativePath,
-                    lastAnalyzedModifiedSec = item.dateModifiedSec,
-                    reviewStatus = reviewStatus
-                )
+                    val reconciledLocation = SyncStateReconciler.reconcileScannedLocation(
+                        existingOriginalRelativePath = existingEntity?.originalRelativePath,
+                        filePath = item.filePath,
+                        folderPath = item.folderPath,
+                        finalMainCategory = finalMain
+                    )
+                    val searchTokens = CjkTokenizer.buildSearchTokens(
+                        item.fileName,
+                        reused.sourceAppLabel,
+                        finalMain,
+                        finalSub,
+                        reused.ocrText,
+                        reused.imageLabels
+                    )
+
+                    PhotoEntity(
+                        mediaId = item.mediaId,
+                        filePath = item.filePath,
+                        contentUri = item.contentUri,
+                        fileName = item.fileName,
+                        folderPath = item.folderPath,
+                        fileSize = item.fileSize,
+                        width = item.width,
+                        height = item.height,
+                        dateAddedSec = item.dateAddedSec,
+                        dateModifiedSec = item.dateModifiedSec,
+                        dateTakenMs = item.dateTakenMs,
+                        mimeType = item.mimeType,
+                        sourceAppPkg = reused.sourceAppPkg,
+                        sourceAppLabel = reused.sourceAppLabel,
+                        mainCategory = finalMain,
+                        subCategory = finalSub,
+                        confidence = finalConf,
+                        classificationSource = finalSource,
+                        classificationReason = finalReason,
+                        ocrText = reused.ocrText,
+                        ocrSearchTokens = searchTokens,
+                        imageLabels = reused.imageLabels,
+                        isPrivateLocalOnly = existingEntity?.isPrivateLocalOnly ?: reused.isPrivateLocalOnly,
+                        privacyReason = existingEntity?.privacyReason ?: reused.privacyReason,
+                        md5Hash = md5,
+                        dHash = reused.dHash,
+                        syncStatus = reconciledLocation.syncStatus,
+                        syncedPath = reconciledLocation.syncedPath,
+                        originalRelativePath = reconciledLocation.originalRelativePath,
+                        lastAnalyzedModifiedSec = item.dateModifiedSec,
+                        reviewStatus = decision.reviewStatus,
+                        autoConfirmedBatchId = decision.autoConfirmedBatchId
+                    )
+                } else {
+                    val localAnalysis = analyzer.analyze(item.filePath, item.contentUri, precomputedMd5 = md5)
+                    val classification = HybridClassifier.classify(
+                        input = ClassificationInput(
+                            fileName = item.fileName,
+                            filePath = item.filePath,
+                            ocrText = localAnalysis.ocrText,
+                            imageLabels = localAnalysis.imageLabels,
+                            labeledTags = localAnalysis.labeledTags,
+                            hasCameraExif = localAnalysis.hasCameraExif
+                        ),
+                        rules = activeRules,
+                        privacyShieldEnabled = settings.privacyShieldEnabled
+                    )
+
+                    val finalMain = if (keepManual) existingEntity!!.mainCategory else classification.mainCategory
+                    val finalSub = if (keepManual) existingEntity!!.subCategory else classification.dynamicSubTag
+                    val finalConf = if (keepManual) 1.0f else classification.confidence
+                    val finalSource = if (keepManual) ClassificationSource.MANUAL.code else classification.source.code
+                    val finalReason = if (keepManual) existingEntity!!.classificationReason else classification.reason
+
+                    val decision = ConfidenceRouter.routeOnScan(
+                        mainCategory = finalMain,
+                        confidence = finalConf,
+                        isManual = keepManual,
+                        existingReviewStatus = existingEntity?.reviewStatus,
+                        existingAutoBatchId = existingEntity?.autoConfirmedBatchId,
+                        forceReanalyze = forceReanalyze,
+                        scanBatchId = scanBatchId,
+                        enabledMainCategories = enabledMainCategories
+                    )
+                    if (decision.reviewStatus == ReviewStatus.AUTO_CONFIRMED && decision.autoConfirmedBatchId == scanBatchId) {
+                        autoConfirmedCount++
+                    }
+
+                    val reconciledLocation = SyncStateReconciler.reconcileScannedLocation(
+                        existingOriginalRelativePath = existingEntity?.originalRelativePath,
+                        filePath = item.filePath,
+                        folderPath = item.folderPath,
+                        finalMainCategory = finalMain
+                    )
+                    val searchTokens = CjkTokenizer.buildSearchTokens(
+                        item.fileName,
+                        classification.sourceAppLabel,
+                        finalMain,
+                        finalSub,
+                        localAnalysis.ocrText,
+                        localAnalysis.imageLabels.joinToString(" ")
+                    )
+
+                    PhotoEntity(
+                        mediaId = item.mediaId,
+                        filePath = item.filePath,
+                        contentUri = item.contentUri,
+                        fileName = item.fileName,
+                        folderPath = item.folderPath,
+                        fileSize = item.fileSize,
+                        width = item.width,
+                        height = item.height,
+                        dateAddedSec = item.dateAddedSec,
+                        dateModifiedSec = item.dateModifiedSec,
+                        dateTakenMs = item.dateTakenMs,
+                        mimeType = item.mimeType,
+                        sourceAppPkg = classification.sourceAppPkg,
+                        sourceAppLabel = classification.sourceAppLabel,
+                        mainCategory = finalMain,
+                        subCategory = finalSub,
+                        confidence = finalConf,
+                        classificationSource = finalSource,
+                        classificationReason = finalReason,
+                        ocrText = localAnalysis.ocrText,
+                        ocrSearchTokens = searchTokens,
+                        imageLabels = localAnalysis.imageLabels.joinToString(", "),
+                        isPrivateLocalOnly = existingEntity?.isPrivateLocalOnly ?: classification.isPrivateLocalOnly,
+                        privacyReason = existingEntity?.privacyReason ?: classification.privacyReason,
+                        md5Hash = localAnalysis.md5Hash,
+                        dHash = localAnalysis.dHash,
+                        syncStatus = reconciledLocation.syncStatus,
+                        syncedPath = reconciledLocation.syncedPath,
+                        originalRelativePath = reconciledLocation.originalRelativePath,
+                        lastAnalyzedModifiedSec = item.dateModifiedSec,
+                        reviewStatus = decision.reviewStatus,
+                        autoConfirmedBatchId = decision.autoConfirmedBatchId
+                    )
+                }
+
                 photoDao.upsert(entity)
+                if (!entity.md5Hash.isNullOrBlank() && entity.md5Hash !in batchByMd5) {
+                    batchByMd5[entity.md5Hash] = entity
+                }
                 newlySavedPhotos.add(entity)
                 newlyIndexed++
             }
 
-            // Optional automatic Cloud 4x4 refinement based on user's selected CloudStrategyMode
+            // Optional automatic Cloud vision refinement based on user's selected CloudStrategyMode
             var cloudRefined = 0
             val cloudConfig = settings.cloudConfig
             if (cloudConfig.isReady && newlySavedPhotos.isNotEmpty()) {
@@ -273,26 +442,32 @@ class PhotoScanManager(
                     CloudStrategyMode.CONTACT_SHEET_FALLBACK -> newlySavedPhotos.filter {
                         !it.isPrivateLocalOnly &&
                             it.classificationSource != ClassificationSource.MANUAL.code &&
+                            it.classificationSource != ClassificationSource.CLOUD_SHEET.code &&
                             it.confidence < cloudConfig.confidenceThreshold
                     }.take(32)
                     CloudStrategyMode.FULL_AI_AUTO_CLUSTER -> newlySavedPhotos.filter {
                         !it.isPrivateLocalOnly &&
-                            it.classificationSource != ClassificationSource.MANUAL.code
+                            it.classificationSource != ClassificationSource.MANUAL.code &&
+                            it.classificationSource != ClassificationSource.CLOUD_SHEET.code
                     }.take(64)
                 }
 
                 if (cloudTargets.isNotEmpty()) {
-                    val batches = cloudTargets.chunked(ContactSheetBuilder.MAX_BATCH_SIZE)
-                    batches.forEachIndexed { idx, batch ->
+                    val modeBatches = CloudVisionClient.partitionByContactSheetMode(cloudTargets)
+                        .flatMap { (mode, group) -> group.chunked(mode.maxBatchSize) }
+                    modeBatches.forEachIndexed { idx, batch ->
                         _progress.value = ScanProgress(
                             isScanning = true,
-                            phase = "正在批量精修 (${idx + 1}/${batches.size} 批)",
+                            phase = "正在批量精修 (${idx + 1}/${modeBatches.size} 批)",
                             processed = idx,
-                            total = batches.size
+                            total = modeBatches.size
                         )
                         val outcome = cloudClient.classifyBatch(context, cloudConfig, batch, activeRules)
                         if (outcome.errorMessage == null) {
                             for ((mediaId, slotResult) in outcome.updatedByMediaId) {
+                                if (!ConfidenceRouter.isValidAutoCategory(slotResult.mainCategory, enabledMainCategories)) {
+                                    continue
+                                }
                                 val photo = photoDao.getById(mediaId) ?: continue
                                 val searchTokens = CjkTokenizer.buildSearchTokens(
                                     photo.fileName,
@@ -307,6 +482,19 @@ class PhotoScanManager(
                                     syncedPath = photo.syncedPath,
                                     newMainCategory = slotResult.mainCategory
                                 )
+                                val cloudDecision = ConfidenceRouter.routeAfterCloudRefinement(
+                                    mainCategory = slotResult.mainCategory,
+                                    confidence = slotResult.confidence,
+                                    currentReviewStatus = photo.reviewStatus,
+                                    isManual = photo.classificationSource == ClassificationSource.MANUAL.code,
+                                    scanBatchId = scanBatchId,
+                                    enabledMainCategories = enabledMainCategories
+                                )
+                                if (photo.reviewStatus != ReviewStatus.AUTO_CONFIRMED &&
+                                    cloudDecision.reviewStatus == ReviewStatus.AUTO_CONFIRMED
+                                ) {
+                                    autoConfirmedCount++
+                                }
                                 photoDao.update(
                                     photo.copy(
                                         mainCategory = slotResult.mainCategory,
@@ -315,7 +503,9 @@ class PhotoScanManager(
                                         classificationSource = ClassificationSource.CLOUD_SHEET.code,
                                         classificationReason = "云端识别：${slotResult.summary.ifBlank { slotResult.subCategory }}",
                                         ocrSearchTokens = searchTokens,
-                                        syncStatus = nextSyncStatus
+                                        syncStatus = nextSyncStatus,
+                                        reviewStatus = cloudDecision.reviewStatus,
+                                        autoConfirmedBatchId = cloudDecision.autoConfirmedBatchId
                                     )
                                 )
                                 cloudRefined++
@@ -325,8 +515,16 @@ class PhotoScanManager(
                 }
             }
 
+            if (!settings.hasCompletedInitialScan) {
+                settingsRepository.setHasCompletedInitialScan(true)
+            }
+            if (autoConfirmedCount > 0) {
+                settingsRepository.setDismissedAutoBatchId(null)
+            }
+
             val summary = buildString {
                 append("扫描完成：新增/更新 $newlyIndexed 张")
+                if (autoConfirmedCount > 0) append("，自动归档 $autoConfirmedCount 张")
                 if (cloudRefined > 0) append("，云端精修 $cloudRefined 张")
                 if (skipped > 0) append("，跳过未变更 $skipped 张")
             }
@@ -457,8 +655,12 @@ class PhotoScanManager(
                 return@withContext "当前没有需要云端精修的照片"
             }
 
-            val batches = candidates.chunked(ContactSheetBuilder.MAX_BATCH_SIZE)
+            val enabledMainCategories = activeRules.map { it.mainCategory }.toSet()
+            val scanBatchId = "auto_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val batches = CloudVisionClient.partitionByContactSheetMode(candidates)
+                .flatMap { (mode, group) -> group.chunked(mode.maxBatchSize) }
             var totalUpdated = 0
+            var totalAutoPromoted = 0
             var totalSkippedPrivate = 0
             var lastError: String? = null
 
@@ -476,6 +678,9 @@ class PhotoScanManager(
                     lastError = outcome.errorMessage
                 } else {
                     for ((mediaId, slotResult) in outcome.updatedByMediaId) {
+                        if (!ConfidenceRouter.isValidAutoCategory(slotResult.mainCategory, enabledMainCategories)) {
+                            continue
+                        }
                         val photo = photoDao.getById(mediaId) ?: continue
                         val searchTokens = CjkTokenizer.buildSearchTokens(
                             photo.fileName,
@@ -490,20 +695,38 @@ class PhotoScanManager(
                             syncedPath = photo.syncedPath,
                             newMainCategory = slotResult.mainCategory
                         )
+                        val cloudDecision = ConfidenceRouter.routeAfterCloudRefinement(
+                            mainCategory = slotResult.mainCategory,
+                            confidence = slotResult.confidence,
+                            currentReviewStatus = photo.reviewStatus,
+                            isManual = photo.classificationSource == ClassificationSource.MANUAL.code,
+                            scanBatchId = scanBatchId,
+                            enabledMainCategories = enabledMainCategories
+                        )
+                        if (photo.reviewStatus != ReviewStatus.AUTO_CONFIRMED &&
+                            cloudDecision.reviewStatus == ReviewStatus.AUTO_CONFIRMED
+                        ) {
+                            totalAutoPromoted++
+                        }
                         photoDao.update(
                             photo.copy(
                                 mainCategory = slotResult.mainCategory,
                                 subCategory = slotResult.subCategory,
                                 confidence = slotResult.confidence,
                                 classificationSource = ClassificationSource.CLOUD_SHEET.code,
-                                classificationReason = "云端4x4拼图: ${slotResult.summary.ifBlank { slotResult.subCategory }}",
+                                classificationReason = "云端识别：${slotResult.summary.ifBlank { slotResult.subCategory }}",
                                 ocrSearchTokens = searchTokens,
-                                syncStatus = nextSyncStatus
+                                syncStatus = nextSyncStatus,
+                                reviewStatus = cloudDecision.reviewStatus,
+                                autoConfirmedBatchId = cloudDecision.autoConfirmedBatchId
                             )
                         )
                         totalUpdated++
                     }
                 }
+            }
+            if (totalAutoPromoted > 0) {
+                settingsRepository.setDismissedAutoBatchId(null)
             }
 
             val summary = if (lastError != null && totalUpdated == 0) {

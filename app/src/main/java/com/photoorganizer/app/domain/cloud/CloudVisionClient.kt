@@ -3,6 +3,7 @@ package com.photoorganizer.app.domain.cloud
 import android.content.Context
 import com.photoorganizer.app.data.db.PhotoEntity
 import com.photoorganizer.app.domain.classifier.CategoryRule
+import com.photoorganizer.app.domain.classifier.RuleClassifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -109,42 +110,64 @@ class CloudVisionClient(
 
         // Privacy Shield hard guard: never send private local-only images to cloud
         val privateCount = photos.count { it.isPrivateLocalOnly }
-        val eligible = photos.filter { !it.isPrivateLocalOnly }.take(ContactSheetBuilder.MAX_BATCH_SIZE)
+        val eligible = photos.filter { !it.isPrivateLocalOnly }
         if (eligible.isEmpty()) {
             return@withContext CloudBatchOutcome(emptyMap(), privateCount, null)
         }
 
-        val slotItems = eligible.mapIndexed { idx, photo ->
-            ContactSheetBuilder.ContactSheetItem(
-                slotNumber = idx + 1,
-                mediaId = photo.mediaId,
-                filePath = photo.filePath,
-                contentUri = photo.contentUri
-            )
-        }
-
-        val sheet = ContactSheetBuilder.build(context, slotItems)
-            ?: return@withContext CloudBatchOutcome(emptyMap(), privateCount, "图片准备失败，请重试")
-
         val systemPrompt = CloudContactSheetParser.buildSystemPrompt(activeRules)
-        val userHint = buildString {
-            append("这张 4x4 拼图包含 ${slotItems.size} 张图片（#01 到 #%02d）。".format(slotItems.size))
-            append("请结合画面内容和文字，严格按 JSON 返回每个编号的分类结果。")
+        val combinedResults = LinkedHashMap<Long, ContactSheetSlotResult>()
+        var lastError: String? = null
+
+        // Partition non-private photos by optimal dynamic ContactSheetMode (4x4 / 2x2 / SINGLE)
+        val partitioned = partitionByContactSheetMode(eligible)
+        for ((mode, modePhotos) in partitioned) {
+            val chunks = modePhotos.chunked(mode.maxBatchSize)
+            for (chunk in chunks) {
+                val slotItems = chunk.mapIndexed { idx, photo ->
+                    ContactSheetBuilder.ContactSheetItem(
+                        slotNumber = idx + 1,
+                        mediaId = photo.mediaId,
+                        filePath = photo.filePath,
+                        contentUri = photo.contentUri
+                    )
+                }
+                val descriptors = chunk.mapIndexed { idx, photo ->
+                    val isScreenshot = RuleClassifier.analyze(photo.fileName, photo.filePath).isScreenshot
+                    SlotPromptDescriptor(
+                        slotNumber = idx + 1,
+                        isScreenshot = isScreenshot,
+                        rawOcrText = photo.ocrText
+                    )
+                }
+
+                val sheet = ContactSheetBuilder.build(context, slotItems, mode)
+                if (sheet == null) {
+                    lastError = "图片准备失败，请重试"
+                    continue
+                }
+
+                val userPrompt = CloudContactSheetParser.buildUserPrompt(mode, descriptors)
+                executeVisionRequest(config, systemPrompt, userPrompt, sheet.jpegBase64).fold(
+                    onSuccess = { content ->
+                        val parsedSlots = CloudContactSheetParser.parse(content, activeRules, maxSlots = slotItems.size)
+                        val slotToMedia = slotItems.associate { it.slotNumber to it.mediaId }
+                        for (res in parsedSlots) {
+                            val mediaId = slotToMedia[res.slotNumber] ?: continue
+                            combinedResults[mediaId] = res
+                        }
+                    },
+                    onFailure = { err ->
+                        lastError = err.message ?: "云端请求失败"
+                    }
+                )
+            }
         }
 
-        executeVisionRequest(config, systemPrompt, userHint, sheet.jpegBase64).fold(
-            onSuccess = { content ->
-                val parsedSlots = CloudContactSheetParser.parse(content, activeRules, maxSlots = slotItems.size)
-                val slotToMedia = slotItems.associate { it.slotNumber to it.mediaId }
-                val mapped = parsedSlots.mapNotNull { res ->
-                    val mediaId = slotToMedia[res.slotNumber] ?: return@mapNotNull null
-                    mediaId to res
-                }.toMap()
-                CloudBatchOutcome(mapped, privateCount, null)
-            },
-            onFailure = { err ->
-                CloudBatchOutcome(emptyMap(), privateCount, err.message ?: "云端请求失败")
-            }
+        CloudBatchOutcome(
+            updatedByMediaId = combinedResults,
+            skippedPrivateCount = privateCount,
+            errorMessage = if (combinedResults.isEmpty()) lastError else null
         )
     }
 
@@ -177,11 +200,28 @@ class CloudVisionClient(
             )
         }
 
-        val sheet = ContactSheetBuilder.build(context, slotItems)
+        val sheet = ContactSheetBuilder.build(context, slotItems, ContactSheetMode.GRID_4X4)
             ?: return@withContext CloudClusterOutcome(emptyList(), privateCount, 0, "图片准备失败，请重试")
 
         val systemPrompt = CloudContactSheetParser.buildAutoClusterSystemPrompt(existingMainCategories)
-        val userHint = "这张 4x4 拼图共有 ${slotItems.size} 张待整理照片（#01 到 #%02d），请为其中主题相近的照片提议 1~3 个中文新分类并列出对应编号。".format(slotItems.size)
+        val descriptors = eligible.mapIndexed { idx, photo ->
+            SlotPromptDescriptor(
+                slotNumber = idx + 1,
+                isScreenshot = RuleClassifier.analyze(photo.fileName, photo.filePath).isScreenshot,
+                rawOcrText = photo.ocrText
+            )
+        }
+        val ocrSummaryLines = descriptors.mapNotNull { d ->
+            val excerpt = OcrPrivacyRedactor.redactForCloudPrompt(d.rawOcrText, maxChars = 100)
+            if (excerpt.isEmpty()) null else "#%02d [%s] %s".format(d.slotNumber, if (d.isScreenshot) "截屏" else "照片", excerpt)
+        }
+        val userHint = buildString {
+            append("这张拼图共有 ${slotItems.size} 张待整理照片（#01 到 #%02d），请为其中主题相近的照片提议 1~3 个中文新分类并列出对应编号。".format(slotItems.size))
+            if (ocrSummaryLines.isNotEmpty()) {
+                append("\n")
+                append(ocrSummaryLines.joinToString("\n"))
+            }
+        }
 
         executeVisionRequest(config, systemPrompt, userHint, sheet.jpegBase64).fold(
             onSuccess = { content ->
@@ -263,6 +303,20 @@ class CloudVisionClient(
     }
 
     companion object {
+        fun partitionByContactSheetMode(
+            photos: List<PhotoEntity>
+        ): List<Pair<ContactSheetMode, List<PhotoEntity>>> {
+            val grouped = photos.groupBy { ContactSheetBuilder.selectMode(it) }
+            return listOf(
+                ContactSheetMode.GRID_4X4,
+                ContactSheetMode.GRID_2X2,
+                ContactSheetMode.SINGLE
+            ).mapNotNull { mode ->
+                val list = grouped[mode]
+                if (list.isNullOrEmpty()) null else mode to list
+            }
+        }
+
         // Real 16x16 warm-terracotta PNG encoded as Base64 for real multimodal connectivity checks.
         const val TEST_PING_PNG_16X16_BASE64 =
             "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAdSURBVDhPY9iR7f2fEsyALkAqHjVg1IBRAwaLAQBbc20ffYKymgAAAABJRU5ErkJggg=="

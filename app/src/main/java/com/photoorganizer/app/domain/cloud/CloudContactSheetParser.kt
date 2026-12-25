@@ -12,9 +12,15 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 
+data class SlotPromptDescriptor(
+    val slotNumber: Int,
+    val isScreenshot: Boolean,
+    val rawOcrText: String = ""
+)
+
 /**
  * Parses structured JSON output from OpenAI-compatible vision models for:
- * 1) 4x4 contact sheet classification (#01..#16)
+ * 1) Dynamic contact sheet (4x4 / 2x2 / single) classification (#01..#16)
  * 2) AI auto-clustering new category proposals (1-3 concise Chinese categories)
  * 3) Connectivity / auth test responses
  */
@@ -51,6 +57,7 @@ object CloudContactSheetParser {
         }
 
         val enabledRules = CategoryTaxonomyHelper.filterActiveRules(activeRules)
+            .filter { it.mainCategory.trim() !in setOf("未分类", "其他") }
         val validByPair = enabledRules.associateBy { it.mainCategory to it.subCategory }
         val validBySub = enabledRules.associateBy { it.subCategory }
         val defaultSubByMain = enabledRules.groupBy { it.mainCategory }.mapValues { it.value.first() }
@@ -122,13 +129,44 @@ object CloudContactSheetParser {
             }
         }
         return """
-你是一个专业的中文相册分类助手。用户会发给你一张 4x4 拼图（最多 16 张缩略图），每张图的左上角标有编号 #01 到 #16。
-请严格从以下一级相册分类中为每个可见编号选择最合适的一级分类(category)，优先参考用户自定义的说明和关键词：
+你是一个专业的中文相册分类助手。用户会发给你一张包含 1~16 张图片的网格拼图或单张完整图片，每张图的左上角标有编号 #01 起（如 #01、#02）。
+请严格从以下一级相册分类中为每个可见编号选择最合适的一级分类(category)，优先参考用户自定义的说明和关键词；若用户附带了本地文字摘要，请结合画面与文字综合判断，不要编造列表以外的分类名：
 $taxonomyLines
 同时，请结合每张图的实际画面内容或文字，为其生成一个简洁自然的 2~4 个中文字动态子标签(subTag)，无论该图属于预设相册还是用户自定义相册（如「猫咪特写」「抚仙湖路线」「客厅配色」「角色美图」「咖啡拉花」「订单凭证」）。不要照搬一级分类全名。
 仅输出标准 JSON，不要添加额外解释，格式如下：
 {"results":[{"slot":"#01","category":"一级相册名称","subTag":"猫咪特写","confidence":0.88,"reason":"简短中文理由"}]}
         """.trimIndent()
+    }
+
+    /**
+     * Builds the user prompt for a dynamic contact sheet or single image,
+     * attaching per-slot redacted OCR excerpts (up to 140 chars) and clean type cues
+     * ("截屏" or "照片", never file paths or package names).
+     */
+    fun buildUserPrompt(
+        mode: ContactSheetMode,
+        descriptors: List<SlotPromptDescriptor>
+    ): String {
+        val count = descriptors.size
+        val header = when (mode) {
+            ContactSheetMode.SINGLE ->
+                "这是一张完整图片（编号 #01）。请结合画面内容与下方脱敏文字摘要，严格按 JSON 返回分类结果。"
+            ContactSheetMode.GRID_2X2 ->
+                "这张 2×2 拼图包含 $count 张图片（#01 到 #%02d）。请结合画面内容与下方脱敏文字摘要，严格按 JSON 返回每个编号的分类结果。".format(count)
+            ContactSheetMode.GRID_4X4 ->
+                "这张 4×4 拼图包含 $count 张图片（#01 到 #%02d）。请结合画面内容与下方脱敏文字摘要，严格按 JSON 返回每个编号的分类结果。".format(count)
+        }
+        val lines = descriptors.map { item ->
+            val slotTag = "#%02d".format(item.slotNumber)
+            val typeCue = if (item.isScreenshot) "截屏" else "照片"
+            val redactedOcr = OcrPrivacyRedactor.redactForCloudPrompt(item.rawOcrText, maxChars = 140)
+            if (redactedOcr.isNotEmpty()) {
+                "$slotTag [$typeCue] 文字摘要：$redactedOcr"
+            } else {
+                "$slotTag [$typeCue]"
+            }
+        }
+        return if (lines.isEmpty()) header else "$header\n${lines.joinToString("\n")}"
     }
 
     /**

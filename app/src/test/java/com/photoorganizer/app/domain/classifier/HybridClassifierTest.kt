@@ -135,4 +135,63 @@ class HybridClassifierTest {
         val ftsQuery = CjkTokenizer.buildFtsQuery("抚仙湖")
         assertEquals("抚仙 AND 仙湖", ftsQuery)
     }
+
+    @Test
+    fun mlKitRealLabelConfidenceWeightsHighConfidenceHigherThanWeakConfidence() {
+        val highConfResult = HybridClassifier.classify(
+            ClassificationInput(
+                fileName = "IMG_20250610_100001.jpg",
+                filePath = "/storage/emulated/0/DCIM/Camera/IMG_20250610_100001.jpg",
+                labeledTags = listOf(
+                    LabeledTag("Cat", 0.94f),
+                    LabeledTag("Kitten", 0.90f)
+                )
+            )
+        )
+        val weakConfResult = HybridClassifier.classify(
+            ClassificationInput(
+                fileName = "IMG_20250610_100002.jpg",
+                filePath = "/storage/emulated/0/DCIM/Camera/IMG_20250610_100002.jpg",
+                labeledTags = listOf(
+                    LabeledTag("Cat", 0.56f),
+                    LabeledTag("Kitten", 0.56f)
+                )
+            )
+        )
+
+        assertEquals("个人生活与宠物", highConfResult.mainCategory)
+        assertEquals("猫咪萌宠", highConfResult.subCategory)
+        assertTrue(
+            "Expected high-confidence labels (${highConfResult.confidence}) > weak-confidence labels (${weakConfResult.confidence})",
+            highConfResult.confidence > weakConfResult.confidence + 0.08f
+        )
+    }
+
+    @Test
+    fun dedicatedAppPackageAndCompetingCategoryMarginCalibrateConfidence() {
+        // BOSS直聘 AI PM job description must stay in 求职招聘与职业发展 despite AI keywords
+        val bossAiJd = HybridClassifier.classify(
+            ClassificationInput(
+                fileName = "Screenshot_2026-04-03-21-28-53-699_com.hpbr.bosszhipin.jpg",
+                filePath = "/storage/emulated/0/DCIM/Screenshots/Screenshot_2026-04-03-21-28-53-699_com.hpbr.bosszhipin.jpg",
+                ocrText = "AI产品经理 LLM Prompt 提示词 算法 岗位职责 HR 双休"
+            )
+        )
+        assertEquals("求职招聘与职业发展", bossAiJd.mainCategory)
+        assertTrue(bossAiJd.confidence >= 0.70f)
+
+        // Ambiguous Xiaohongshu AI-PM resume note (hits both AI study and Career without dedicated package)
+        // must drop confidence due to competing main-category margin
+        val ambiguousNote = HybridClassifier.classify(
+            ClassificationInput(
+                fileName = "Screenshot_2026-06-01-11-55-48-210_com.xingin.xhs.jpg",
+                filePath = "/storage/emulated/0/DCIM/Screenshots/Screenshot_2026-06-01-11-55-48-210_com.xingin.xhs.jpg",
+                ocrText = "AI Agent 产品经理 简历 面经 项目经验"
+            )
+        )
+        assertTrue(
+            "Expected competing-category margin penalty to keep confidence <= 0.76, got ${ambiguousNote.confidence}",
+            ambiguousNote.confidence <= 0.76f
+        )
+    }
 }

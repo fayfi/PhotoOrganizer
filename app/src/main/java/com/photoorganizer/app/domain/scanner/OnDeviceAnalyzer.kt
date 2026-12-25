@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Matrix
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import com.google.mlkit.vision.common.InputImage
@@ -11,6 +12,7 @@ import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.photoorganizer.app.domain.classifier.LabeledTag
 import com.photoorganizer.app.domain.dedup.SimilarityGrouper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
@@ -22,6 +24,7 @@ import java.security.MessageDigest
 data class LocalAnalysisResult(
     val ocrText: String,
     val imageLabels: List<String>,
+    val labeledTags: List<LabeledTag> = emptyList(),
     val hasCameraExif: Boolean,
     val md5Hash: String?,
     val dHash: Long?
@@ -48,16 +51,26 @@ class OnDeviceAnalyzer(private val context: Context) {
         )
     }
 
-    suspend fun analyze(filePath: String, contentUri: String): LocalAnalysisResult = withContext(Dispatchers.Default) {
-        val md5 = computeMd5(filePath, contentUri)
-        val hasCameraExif = detectCameraExif(filePath, contentUri)
-        val bitmap = decodeScaledBitmap(filePath, contentUri, maxDimension = 1280)
+    suspend fun analyze(
+        filePath: String,
+        contentUri: String,
+        precomputedMd5: String? = null
+    ): LocalAnalysisResult = withContext(Dispatchers.Default) {
+        val md5 = precomputedMd5 ?: computeMd5(filePath, contentUri)
+        val exifInfo = readExifInfo(filePath, contentUri)
+        val bitmap = decodeScaledBitmap(
+            filePath = filePath,
+            contentUri = contentUri,
+            maxDimension = 1280,
+            exifOrientation = exifInfo.orientation
+        )
 
         if (bitmap == null) {
             return@withContext LocalAnalysisResult(
                 ocrText = "",
                 imageLabels = emptyList(),
-                hasCameraExif = hasCameraExif,
+                labeledTags = emptyList(),
+                hasCameraExif = exifInfo.hasCameraExif,
                 md5Hash = md5,
                 dHash = null
             )
@@ -71,17 +84,18 @@ class OnDeviceAnalyzer(private val context: Context) {
                 textRecognizer.process(inputImage).await().text.trim()
             }.getOrDefault("")
 
-            val labels = runCatching {
+            val labeledTags = runCatching {
                 imageLabeler.process(inputImage).await()
                     .sortedByDescending { it.confidence }
                     .take(8)
-                    .map { it.text }
+                    .map { LabeledTag(text = it.text, confidence = it.confidence) }
             }.getOrDefault(emptyList())
 
             LocalAnalysisResult(
                 ocrText = ocrText,
-                imageLabels = labels,
-                hasCameraExif = hasCameraExif,
+                imageLabels = labeledTags.map { it.text },
+                labeledTags = labeledTags,
+                hasCameraExif = exifInfo.hasCameraExif,
                 md5Hash = md5,
                 dHash = dHash
             )
@@ -114,7 +128,7 @@ class OnDeviceAnalyzer(private val context: Context) {
         }
     }
 
-    private fun computeMd5(filePath: String, contentUri: String): String? {
+    fun computeMd5(filePath: String, contentUri: String): String? {
         return runCatching {
             val digest = MessageDigest.getInstance("MD5")
             val buffer = ByteArray(16 * 1024)
@@ -129,19 +143,36 @@ class OnDeviceAnalyzer(private val context: Context) {
         }.getOrNull()
     }
 
-    private fun detectCameraExif(filePath: String, contentUri: String): Boolean {
+    private data class ExifInfo(
+        val hasCameraExif: Boolean,
+        val orientation: Int
+    )
+
+    private fun readExifInfo(filePath: String, contentUri: String): ExifInfo {
         return runCatching {
             openStream(filePath, contentUri)?.use { stream ->
                 val exif = ExifInterface(stream)
                 val make = exif.getAttribute(ExifInterface.TAG_MAKE)
                 val model = exif.getAttribute(ExifInterface.TAG_MODEL)
                 val exposure = exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME)
-                !make.isNullOrBlank() || !model.isNullOrBlank() || !exposure.isNullOrBlank()
-            } ?: false
-        }.getOrDefault(false)
+                val orientation = exif.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+                ExifInfo(
+                    hasCameraExif = !make.isNullOrBlank() || !model.isNullOrBlank() || !exposure.isNullOrBlank(),
+                    orientation = orientation
+                )
+            } ?: ExifInfo(false, ExifInterface.ORIENTATION_NORMAL)
+        }.getOrDefault(ExifInfo(false, ExifInterface.ORIENTATION_NORMAL))
     }
 
-    private fun decodeScaledBitmap(filePath: String, contentUri: String, maxDimension: Int): Bitmap? {
+    private fun decodeScaledBitmap(
+        filePath: String,
+        contentUri: String,
+        maxDimension: Int,
+        exifOrientation: Int = ExifInterface.ORIENTATION_NORMAL
+    ): Bitmap? {
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             openStream(filePath, contentUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -155,8 +186,35 @@ class OnDeviceAnalyzer(private val context: Context) {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            openStream(filePath, contentUri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            val raw = openStream(filePath, contentUri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                ?: return null
+            applyExifOrientation(raw, exifOrientation)
         }.getOrNull()
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (transformed !== bitmap && !bitmap.isRecycled) {
+            bitmap.recycle()
+        }
+        return transformed
     }
 
     private fun openStream(filePath: String, contentUri: String): InputStream? {

@@ -28,6 +28,8 @@ import com.photoorganizer.app.domain.dedup.SimilarityGrouper
 import com.photoorganizer.app.domain.scanner.IncrementalScanWorker
 import com.photoorganizer.app.domain.scanner.ScanProgress
 import com.photoorganizer.app.domain.sync.SyncStateReconciler
+import com.photoorganizer.app.domain.triage.AutoConfirmedBatch
+import com.photoorganizer.app.domain.triage.ConfidenceRouter
 import com.photoorganizer.app.domain.triage.TriageEngine
 import com.photoorganizer.app.domain.update.ReleaseInfo
 import com.photoorganizer.app.domain.update.UpdateCheckResult
@@ -58,7 +60,13 @@ data class MainCategoryCardModel(
 data class DuplicateSummaryState(
     val exactGroups: List<DuplicateGroup> = emptyList(),
     val similarGroups: List<DuplicateGroup> = emptyList()
-)
+) {
+    val totalGroupCount: Int
+        get() = exactGroups.size + similarGroups.size
+
+    val reclaimableBytes: Long
+        get() = exactGroups.sumOf { it.reclaimableBytes } + similarGroups.sumOf { it.reclaimableBytes }
+}
 
 sealed interface ConnectionTestUiState {
     data object Idle : ConnectionTestUiState
@@ -163,7 +171,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             initialValue = 0
         )
 
-    /** Pending Triage Inbox items awaiting one-tap confirm or reassign. */
+    /** Pending Triage Inbox items awaiting one-tap confirm or reassign (lowest confidence first). */
     val pendingInboxPhotos: StateFlow<List<PhotoEntity>> = allPhotos
         .map { photos -> TriageEngine.pendingQueue(photos) }
         .flowOn(Dispatchers.Default)
@@ -172,6 +180,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = emptyList()
         )
+
+    /** Count of PENDING items eligible for bulk-accept (confidence >= 0.60 and valid category). */
+    val recommendedPendingCount: StateFlow<Int> = pendingInboxPhotos
+        .map { pending -> pending.count(TriageEngine::isRecommendedForBulkAccept) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = 0
+        )
+
+    /** Latest un-dismissed scan batch of AUTO_CONFIRMED photos for optional spot-check & revert. */
+    val latestAutoConfirmedBatch: StateFlow<AutoConfirmedBatch?> = combine(
+        allPhotos,
+        settings
+    ) { photos, currentSettings ->
+        TriageEngine.latestAutoConfirmedBatch(
+            photos = photos,
+            dismissedBatchId = currentSettings.dismissedAutoBatchId
+        )
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = null
+    )
 
     /** All categories with counts (including empty ones, for management screens). */
     val allMainCategoryCards: StateFlow<List<MainCategoryCardModel>> = combine(
@@ -373,12 +405,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun confirmAllPendingPhotos() {
+    fun confirmRecommendedPendingPhotos() {
         viewModelScope.launch(Dispatchers.IO) {
-            val count = photoDao.confirmAllPending()
+            val count = photoDao.confirmRecommendedPending(ConfidenceRouter.INBOX_RECOMMENDED_MIN_CONFIDENCE)
             if (count > 0) {
-                _snackbarMessage.value = "已一键采纳 $count 张待整理照片"
+                _snackbarMessage.value = "已采纳 $count 张推荐归类照片"
             }
+        }
+    }
+
+    fun revertAutoConfirmedBatch(batchId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = photoDao.revertAutoConfirmedBatch(batchId)
+            settingsRepo.setDismissedAutoBatchId(null)
+            if (count > 0) {
+                _snackbarMessage.value = "已将 $count 张自动归档照片退回待整理"
+            }
+        }
+    }
+
+    fun dismissAutoConfirmedBatchBanner(batchId: String) {
+        viewModelScope.launch {
+            settingsRepo.setDismissedAutoBatchId(batchId)
         }
     }
 

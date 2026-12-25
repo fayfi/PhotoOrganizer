@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlin.math.abs
 
 /**
  * Gates O(N^2) duplicate/similar clustering so it NEVER thrashes during active scans.
@@ -48,19 +49,77 @@ enum class DuplicateGroupType {
     SIMILAR_DHASH
 }
 
+enum class WinningSpec {
+    RESOLUTION,
+    FILE_SIZE,
+    TIME,
+    NONE
+}
+
+enum class KeepReason(
+    val badgeLabel: String,
+    val shortBadgeLabel: String,
+    val winningSpec: WinningSpec
+) {
+    EXACT_ORIGINAL(
+        badgeLabel = "推荐保留 · 保留原图",
+        shortBadgeLabel = "保留原图",
+        winningSpec = WinningSpec.TIME
+    ),
+    HIGHEST_RESOLUTION(
+        badgeLabel = "推荐保留 · 分辨率最高",
+        shortBadgeLabel = "分辨率最高",
+        winningSpec = WinningSpec.RESOLUTION
+    ),
+    LARGEST_FILE_SIZE(
+        badgeLabel = "推荐保留 · 原图体积最大",
+        shortBadgeLabel = "原图体积最大",
+        winningSpec = WinningSpec.FILE_SIZE
+    ),
+    EARLIEST_CAPTURE(
+        badgeLabel = "推荐保留 · 最早拍摄",
+        shortBadgeLabel = "最早拍摄",
+        winningSpec = WinningSpec.TIME
+    )
+}
+
 data class DuplicateGroup(
     val groupId: String,
     val type: DuplicateGroupType,
     val items: List<PhotoSimilarityItem>,
     val recommendedKeepId: Long,
     val defaultSelectedDeleteIds: Set<Long>,
-    val maxHammingDistance: Int = 0
+    val maxHammingDistance: Int = 0,
+    val keepReason: KeepReason = KeepReason.EXACT_ORIGINAL
 ) {
     val reclaimableBytes: Long
         get() = items.filter { it.mediaId in defaultSelectedDeleteIds }.sumOf { it.fileSize }
+
+    /**
+     * Promotes [newKeepId] as the kept photo in this group and updates [currentSelectedDeleteIds]:
+     * - removes [newKeepId] from the delete set
+     * - adds the previous keeper [previousKeepId] (if distinct and in this group) to the delete set.
+     */
+    fun swapKeeperInSelection(
+        newKeepId: Long,
+        previousKeepId: Long,
+        currentSelectedDeleteIds: Set<Long>
+    ): Set<Long> {
+        val groupIds = items.map { it.mediaId }.toSet()
+        if (newKeepId !in groupIds) return currentSelectedDeleteIds
+        val updated = currentSelectedDeleteIds.toMutableSet()
+        updated.remove(newKeepId)
+        if (previousKeepId != newKeepId && previousKeepId in groupIds) {
+            updated.add(previousKeepId)
+        }
+        return updated
+    }
 }
 
 object SimilarityGrouper {
+
+    /** 24-hour proximity window for similar-burst photo grouping. */
+    const val DEFAULT_TIME_WINDOW_MS: Long = 24L * 60L * 60L * 1000L
 
     /**
      * Computes a 64-bit difference hash (dHash) from a 9x8 (width=9, height=8, length=72)
@@ -86,6 +145,39 @@ object SimilarityGrouper {
 
     fun hammingDistance(a: Long, b: Long): Int = java.lang.Long.bitCount(a xor b)
 
+    fun isWithinTimeWindow(
+        dateTakenA: Long,
+        dateTakenB: Long,
+        maxTimeWindowMs: Long = DEFAULT_TIME_WINDOW_MS
+    ): Boolean {
+        if (maxTimeWindowMs <= 0L) return true
+        if (dateTakenA <= 0L || dateTakenB <= 0L) return true
+        return abs(dateTakenA - dateTakenB) <= maxTimeWindowMs
+    }
+
+    /**
+     * Computes the objective, verifiable keep reason for [keep] relative to [others] in a group.
+     */
+    fun computeKeepReason(
+        type: DuplicateGroupType,
+        keep: PhotoSimilarityItem,
+        others: List<PhotoSimilarityItem>
+    ): KeepReason {
+        if (type == DuplicateGroupType.EXACT_MD5) {
+            return KeepReason.EXACT_ORIGINAL
+        }
+        if (others.isEmpty()) return KeepReason.EARLIEST_CAPTURE
+        val maxOtherPixels = others.maxOf { it.pixelArea }
+        if (keep.pixelArea > maxOtherPixels) {
+            return KeepReason.HIGHEST_RESOLUTION
+        }
+        val maxOtherSize = others.maxOf { it.fileSize }
+        if (keep.fileSize > maxOtherSize) {
+            return KeepReason.LARGEST_FILE_SIZE
+        }
+        return KeepReason.EARLIEST_CAPTURE
+    }
+
     /**
      * Groups exact duplicates sharing the same MD5 hash.
      * Protects the earliest photo (smallest dateTakenMs; tiebreak largest pixelArea, then mediaId)
@@ -106,67 +198,82 @@ object SimilarityGrouper {
                     )
                 )
                 val keep = sorted.first()
+                val others = sorted.drop(1)
                 DuplicateGroup(
                     groupId = "md5_${keep.md5Hash}",
                     type = DuplicateGroupType.EXACT_MD5,
                     items = sorted,
                     recommendedKeepId = keep.mediaId,
-                    defaultSelectedDeleteIds = sorted.drop(1).map { it.mediaId }.toSet(),
-                    maxHammingDistance = 0
+                    defaultSelectedDeleteIds = others.map { it.mediaId }.toSet(),
+                    maxHammingDistance = 0,
+                    keepReason = computeKeepReason(DuplicateGroupType.EXACT_MD5, keep, others)
                 )
             }
             .sortedByDescending { it.reclaimableBytes }
     }
 
     /**
-     * Groups near-duplicate / burst photos whose 64-bit dHash Hamming distance is <= maxHammingDistance.
-     * Uses Union-Find connected-component clustering.
-     * Keeps the sharpest/largest photo (largest pixelArea, tiebreak largest fileSize, earliest timestamp)
-     * unselected by default.
+     * Groups near-duplicate / burst photos whose 64-bit dHash Hamming distance is <= [maxHammingDistance]
+     * AND whose timestamps (when both > 0) are within [maxTimeWindowMs] (default 24 hours).
+     *
+     * Uses bounded-diameter complete-linkage clustering rather than unconstrained Union-Find so
+     * long-chain transitive merging can NEVER drift across days or exceed [maxHammingDistance].
+     *
+     * Keeps the photo with the strongest objective specs (largest pixelArea -> largest fileSize -> earliest capture).
      */
     fun groupSimilarPhotos(
         items: List<PhotoSimilarityItem>,
         maxHammingDistance: Int = 8,
-        excludeMediaIds: Set<Long> = emptySet()
+        excludeMediaIds: Set<Long> = emptySet(),
+        maxTimeWindowMs: Long = DEFAULT_TIME_WINDOW_MS
     ): List<DuplicateGroup> {
-        val candidates = items.filter { it.dHash != null && it.mediaId !in excludeMediaIds }
-        val n = candidates.size
-        if (n < 2) return emptyList()
+        val candidates = items
+            .filter { it.dHash != null && it.mediaId !in excludeMediaIds }
+            .sortedWith(
+                compareBy<PhotoSimilarityItem>(
+                    { if (it.dateTakenMs > 0L) it.dateTakenMs else Long.MAX_VALUE },
+                    { it.mediaId }
+                )
+            )
+        if (candidates.size < 2) return emptyList()
 
-        val parent = IntArray(n) { it }
-        fun find(i: Int): Int {
-            var x = i
-            while (parent[x] != x) {
-                parent[x] = parent[parent[x]]
-                x = parent[x]
-            }
-            return x
-        }
+        // Complete-linkage clustering: every pair inside a cluster must satisfy BOTH
+        // dHash Hamming distance <= maxHammingDistance AND time proximity <= maxTimeWindowMs.
+        val clusters = mutableListOf<MutableList<PhotoSimilarityItem>>()
+        for (candidate in candidates) {
+            val candHash = candidate.dHash!!
+            var bestCluster: MutableList<PhotoSimilarityItem>? = null
+            var bestMaxDist = Int.MAX_VALUE
 
-        fun union(a: Int, b: Int) {
-            val ra = find(a)
-            val rb = find(b)
-            if (ra != rb) parent[rb] = ra
-        }
-
-        val edgeMaxDist = mutableMapOf<Int, Int>()
-        for (i in 0 until n) {
-            val hi = candidates[i].dHash!!
-            for (j in i + 1 until n) {
-                val dist = hammingDistance(hi, candidates[j].dHash!!)
-                if (dist <= maxHammingDistance) {
-                    union(i, j)
+            for (cluster in clusters) {
+                var allCompatible = true
+                var maxDistToCluster = 0
+                for (member in cluster) {
+                    if (!isWithinTimeWindow(candidate.dateTakenMs, member.dateTakenMs, maxTimeWindowMs)) {
+                        allCompatible = false
+                        break
+                    }
+                    val d = hammingDistance(candHash, member.dHash!!)
+                    if (d > maxHammingDistance) {
+                        allCompatible = false
+                        break
+                    }
+                    if (d > maxDistToCluster) maxDistToCluster = d
+                }
+                if (allCompatible && maxDistToCluster < bestMaxDist) {
+                    bestMaxDist = maxDistToCluster
+                    bestCluster = cluster
                 }
             }
+
+            if (bestCluster != null) {
+                bestCluster.add(candidate)
+            } else {
+                clusters.add(mutableListOf(candidate))
+            }
         }
 
-        val clusters = mutableMapOf<Int, MutableList<PhotoSimilarityItem>>()
-        for (i in 0 until n) {
-            val root = find(i)
-            clusters.getOrPut(root) { mutableListOf() }.add(candidates[i])
-        }
-
-        return clusters.values
+        return clusters
             .filter { it.size >= 2 }
             .map { cluster ->
                 var maxDistInCluster = 0
@@ -176,7 +283,6 @@ object SimilarityGrouper {
                         if (d > maxDistInCluster) maxDistInCluster = d
                     }
                 }
-                // Keep the sharpest / largest resolution photo (largest pixelArea, then largest fileSize)
                 val sorted = cluster.sortedWith(
                     compareBy<PhotoSimilarityItem>(
                         { -it.pixelArea },
@@ -186,14 +292,15 @@ object SimilarityGrouper {
                     )
                 )
                 val keep = sorted.first()
-                edgeMaxDist[keep.mediaId.toInt()] = maxDistInCluster
+                val others = sorted.drop(1)
                 DuplicateGroup(
                     groupId = "dhash_${keep.mediaId}",
                     type = DuplicateGroupType.SIMILAR_DHASH,
                     items = sorted,
                     recommendedKeepId = keep.mediaId,
-                    defaultSelectedDeleteIds = sorted.drop(1).map { it.mediaId }.toSet(),
-                    maxHammingDistance = maxDistInCluster
+                    defaultSelectedDeleteIds = others.map { it.mediaId }.toSet(),
+                    maxHammingDistance = maxDistInCluster,
+                    keepReason = computeKeepReason(DuplicateGroupType.SIMILAR_DHASH, keep, others)
                 )
             }
             .sortedByDescending { it.reclaimableBytes }

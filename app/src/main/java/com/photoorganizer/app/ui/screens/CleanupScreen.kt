@@ -49,17 +49,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.photoorganizer.app.domain.dedup.DuplicateGroup
 import com.photoorganizer.app.domain.dedup.DuplicateGroupType
 import com.photoorganizer.app.domain.dedup.PhotoSimilarityItem
+import com.photoorganizer.app.domain.dedup.WinningSpec
 import com.photoorganizer.app.ui.DuplicateSummaryState
 import com.photoorganizer.app.ui.WindowLayoutTier
 import com.photoorganizer.app.ui.theme.EditorialTheme
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun CleanupScreen(
@@ -77,10 +85,17 @@ fun CleanupScreen(
     }
 
     var selectedDeleteIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var customKeeperByGroup by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var showConfirmDelete by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeGroups) {
-        selectedDeleteIds = activeGroups.flatMap { it.defaultSelectedDeleteIds }.toSet()
+        val validGroupIds = activeGroups.map { it.groupId }.toSet()
+        val retainedKeepers = customKeeperByGroup.filterKeys { it in validGroupIds }
+        customKeeperByGroup = retainedKeepers
+        selectedDeleteIds = activeGroups.flatMap { group ->
+            val keeperId = retainedKeepers[group.groupId] ?: group.recommendedKeepId
+            group.items.filter { it.mediaId != keeperId }.map { it.mediaId }
+        }.toSet()
     }
 
     val allItemsMap = remember(activeGroups) {
@@ -96,6 +111,26 @@ fun CleanupScreen(
             selectedDeleteIds - mediaId
         } else {
             selectedDeleteIds + mediaId
+        }
+    }
+
+    fun swapKeeper(group: DuplicateGroup, newKeepId: Long) {
+        val previousKeepId = customKeeperByGroup[group.groupId] ?: group.recommendedKeepId
+        selectedDeleteIds = group.swapKeeperInSelection(
+            newKeepId = newKeepId,
+            previousKeepId = previousKeepId,
+            currentSelectedDeleteIds = selectedDeleteIds
+        )
+        customKeeperByGroup = customKeeperByGroup + (group.groupId to newKeepId)
+    }
+
+    fun handleCardTap(group: DuplicateGroup, item: PhotoSimilarityItem) {
+        val isMarkedDelete = item.mediaId in selectedDeleteIds
+        if (isMarkedDelete) {
+            // Tapping a non-keeper promotes it as the kept photo and updates trash selection
+            swapKeeper(group, item.mediaId)
+        } else {
+            toggleSelect(item.mediaId)
         }
     }
 
@@ -128,7 +163,7 @@ fun CleanupScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("重复清理", style = MaterialTheme.typography.headlineSmall, color = colors.ink)
                     Text(
-                        text = "自动保护原图与最清晰照片",
+                        text = "按客观参数推荐保留项，点击可自由切换",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.muted
                     )
@@ -196,7 +231,10 @@ fun CleanupScreen(
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (isSelected) colors.accentSoft else colors.card,
-                                border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) colors.accent else colors.border),
+                                border = BorderStroke(
+                                    if (isSelected) 1.5.dp else 1.dp,
+                                    if (isSelected) colors.accent else colors.border
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
@@ -270,19 +308,39 @@ fun CleanupScreen(
                         )
                     }
                 } else {
+                    val activeKeeperId = customKeeperByGroup[selectedGroup.groupId] ?: selectedGroup.recommendedKeepId
+                    val isCustomSwapped = activeKeeperId != selectedGroup.recommendedKeepId
                     Column(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = if (selectedGroup.type == DuplicateGroupType.EXACT_MD5) {
-                                "完全一致对比 · ${selectedGroup.items.size} 张（点击照片切换保留/清理）"
-                            } else {
-                                "相似连拍 · ${selectedGroup.items.size} 张（点击照片切换保留/清理）"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.ink
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (selectedGroup.type == DuplicateGroupType.EXACT_MD5) {
+                                    "完全一致对比 · ${selectedGroup.items.size} 张"
+                                } else {
+                                    "相似连拍对比 · ${selectedGroup.items.size} 张"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.ink
+                            )
+                            Surface(
+                                color = if (isCustomSwapped) colors.accentSoft else colors.successSoft,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = if (isCustomSwapped) "已手动切换保留项" else selectedGroup.keepReason.badgeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isCustomSwapped) colors.accent else colors.success,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -291,12 +349,23 @@ fun CleanupScreen(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(selectedGroup.items, key = { it.mediaId }) { item ->
+                                val isCurrentKeeper = item.mediaId == activeKeeperId
+                                val isDefaultRecommended = item.mediaId == selectedGroup.recommendedKeepId
+                                val isSelectedForDelete = item.mediaId in selectedDeleteIds
                                 LargeComparisonPhotoCard(
                                     item = item,
-                                    isRecommendedKeep = item.mediaId == selectedGroup.recommendedKeepId,
-                                    keepLabel = if (selectedGroup.type == DuplicateGroupType.EXACT_MD5) "保留原图" else "最清晰",
-                                    isSelectedForDelete = item.mediaId in selectedDeleteIds,
-                                    onClick = { toggleSelect(item.mediaId) }
+                                    isCurrentKeeper = isCurrentKeeper,
+                                    isDefaultRecommended = isDefaultRecommended,
+                                    keepBadgeText = if (isDefaultRecommended) {
+                                        selectedGroup.keepReason.badgeLabel
+                                    } else {
+                                        "已选保留"
+                                    },
+                                    winningSpec = if (isDefaultRecommended) selectedGroup.keepReason.winningSpec else WinningSpec.NONE,
+                                    isSelectedForDelete = isSelectedForDelete,
+                                    onCardClick = { handleCardTap(selectedGroup, item) },
+                                    onToggleCheck = { toggleSelect(item.mediaId) },
+                                    onPromoteAsKeeper = { swapKeeper(selectedGroup, item.mediaId) }
                                 )
                             }
                         }
@@ -321,7 +390,7 @@ fun CleanupScreen(
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text("重复清理", style = MaterialTheme.typography.headlineSmall, color = colors.ink)
                     Text(
-                        text = "自动保护原图与最清晰照片，安全释放多余空间",
+                        text = "按客观参数推荐保留项，可自由切换保留哪张",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.muted
                     )
@@ -387,10 +456,14 @@ fun CleanupScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(activeGroups, key = { it.groupId }) { group ->
+                        val activeKeeperId = customKeeperByGroup[group.groupId] ?: group.recommendedKeepId
                         DuplicateGroupCard(
                             group = group,
+                            activeKeeperId = activeKeeperId,
                             selectedIds = selectedDeleteIds,
-                            onToggleSelect = ::toggleSelect
+                            onCardTap = { item -> handleCardTap(group, item) },
+                            onToggleSelect = ::toggleSelect,
+                            onPromoteAsKeeper = { mediaId -> swapKeeper(group, mediaId) }
                         )
                     }
                 }
@@ -415,9 +488,9 @@ fun CleanupScreen(
             text = {
                 Text(
                     text = if (useSystemTrash) {
-                        "将把选中的 ${selectedDeleteIds.size} 张照片移入系统回收站（30 天可恢复），预计可释放 $selectedMbText 空间。每组中标记为「保留原图 / 最清晰」的照片不会被移除。"
+                        "将把选中的 ${selectedDeleteIds.size} 张照片移入系统回收站（30 天可恢复），预计可释放 $selectedMbText 空间。每组中标记为保留的照片不会被移除。"
                     } else {
-                        "当前系统不支持回收站，删除后无法恢复。预计可释放 $selectedMbText 存储空间。每组中标记为「保留原图 / 最清晰」的照片不会被删除。"
+                        "当前系统不支持回收站，删除后无法恢复。预计可释放 $selectedMbText 存储空间。每组中标记为保留的照片不会被删除。"
                     },
                     color = colors.muted
                 )
@@ -440,6 +513,50 @@ fun CleanupScreen(
                 }
             }
         )
+    }
+}
+
+private fun formatPhotoSizeSpec(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1.0) {
+        String.format(Locale.US, "%.1f MB", mb)
+    } else {
+        "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+    }
+}
+
+private fun formatPhotoTimeSpec(dateTakenMs: Long): String {
+    if (dateTakenMs <= 0L) return ""
+    val fmt = SimpleDateFormat("HH:mm", Locale.CHINA)
+    return fmt.format(Date(dateTakenMs))
+}
+
+@Composable
+private fun buildSpecAnnotatedString(
+    item: PhotoSimilarityItem,
+    winningSpec: WinningSpec
+): AnnotatedString {
+    val colors = EditorialTheme.colors
+    val resText = "${item.width}×${item.height}"
+    val sizeText = formatPhotoSizeSpec(item.fileSize)
+    val timeText = formatPhotoTimeSpec(item.dateTakenMs)
+    val highlightStyle = SpanStyle(color = colors.accent, fontWeight = FontWeight.SemiBold)
+    val mutedStyle = SpanStyle(color = colors.muted)
+
+    return buildAnnotatedString {
+        withStyle(if (winningSpec == WinningSpec.RESOLUTION) highlightStyle else mutedStyle) {
+            append(resText)
+        }
+        withStyle(mutedStyle) { append(" · ") }
+        withStyle(if (winningSpec == WinningSpec.FILE_SIZE) highlightStyle else mutedStyle) {
+            append(sizeText)
+        }
+        if (timeText.isNotEmpty()) {
+            withStyle(mutedStyle) { append(" · ") }
+            withStyle(if (winningSpec == WinningSpec.TIME) highlightStyle else mutedStyle) {
+                append(timeText)
+            }
+        }
     }
 }
 
@@ -494,28 +611,35 @@ private fun CleanupModeChips(
 @Composable
 private fun LargeComparisonPhotoCard(
     item: PhotoSimilarityItem,
-    isRecommendedKeep: Boolean,
-    keepLabel: String,
+    isCurrentKeeper: Boolean,
+    isDefaultRecommended: Boolean,
+    keepBadgeText: String,
+    winningSpec: WinningSpec,
     isSelectedForDelete: Boolean,
-    onClick: () -> Unit
+    onCardClick: () -> Unit,
+    onToggleCheck: () -> Unit,
+    onPromoteAsKeeper: () -> Unit
 ) {
     val colors = EditorialTheme.colors
     val imgModel: Any = remember(item.filePath, item.contentUri) {
         File(item.filePath).takeIf { it.exists() } ?: item.contentUri
     }
-    val sizeKb = item.fileSize / 1024
 
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = colors.background,
         border = BorderStroke(
-            width = if (isSelectedForDelete) 1.5.dp else 1.dp,
-            color = if (isSelectedForDelete) colors.danger else colors.border
+            width = if (isSelectedForDelete || isCurrentKeeper) 1.5.dp else 1.dp,
+            color = when {
+                isSelectedForDelete -> colors.danger
+                isCurrentKeeper -> colors.success
+                else -> colors.border
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clickable(onClick = onCardClick)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(
@@ -530,7 +654,7 @@ private fun LargeComparisonPhotoCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                if (isRecommendedKeep && !isSelectedForDelete) {
+                if (isCurrentKeeper && !isSelectedForDelete) {
                     Surface(
                         color = colors.success.copy(alpha = 0.92f),
                         shape = RoundedCornerShape(999.dp),
@@ -539,9 +663,11 @@ private fun LargeComparisonPhotoCard(
                             .padding(8.dp)
                     ) {
                         Text(
-                            text = keepLabel,
+                            text = keepBadgeText,
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
@@ -561,19 +687,25 @@ private fun LargeComparisonPhotoCard(
                         )
                     }
                 }
-                Icon(
-                    imageVector = if (isSelectedForDelete) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                    contentDescription = null,
-                    tint = if (isSelectedForDelete) colors.danger else Color.White,
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(24.dp)
-                )
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onToggleCheck)
+                        .padding(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isSelectedForDelete) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                        contentDescription = if (isSelectedForDelete) "已选中清理" else "保留",
+                        tint = if (isSelectedForDelete) colors.danger else Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
             Column(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = item.fileName,
@@ -584,10 +716,28 @@ private fun LargeComparisonPhotoCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${item.width}×${item.height} · $sizeKb KB",
+                    text = buildSpecAnnotatedString(item, winningSpec),
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.muted
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                if (isSelectedForDelete || !isCurrentKeeper) {
+                    Surface(
+                        color = colors.accentSoft,
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onPromoteAsKeeper)
+                    ) {
+                        Text(
+                            text = "保留这张",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.accent,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -596,10 +746,14 @@ private fun LargeComparisonPhotoCard(
 @Composable
 private fun DuplicateGroupCard(
     group: DuplicateGroup,
+    activeKeeperId: Long,
     selectedIds: Set<Long>,
-    onToggleSelect: (Long) -> Unit
+    onCardTap: (PhotoSimilarityItem) -> Unit,
+    onToggleSelect: (Long) -> Unit,
+    onPromoteAsKeeper: (Long) -> Unit
 ) {
     val colors = EditorialTheme.colors
+    val isCustomSwapped = activeKeeperId != group.recommendedKeepId
     val headerLabel = if (group.type == DuplicateGroupType.EXACT_MD5) {
         "完全一致 · ${group.items.size} 张"
     } else {
@@ -616,23 +770,47 @@ private fun DuplicateGroupCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = headerLabel,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.ink
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = headerLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.ink
+                )
+                Surface(
+                    color = if (isCustomSwapped) colors.accentSoft else colors.successSoft,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = if (isCustomSwapped) "已手动切换保留" else group.keepReason.badgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (isCustomSwapped) colors.accent else colors.success,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(group.items, key = { it.mediaId }) { item ->
-                    val isKeep = item.mediaId == group.recommendedKeepId
+                    val isCurrentKeeper = item.mediaId == activeKeeperId
+                    val isDefaultRecommended = item.mediaId == group.recommendedKeepId
                     val isSelectedForDelete = item.mediaId in selectedIds
                     DuplicatePhotoTile(
                         item = item,
-                        isRecommendedKeep = isKeep,
-                        keepLabel = if (group.type == DuplicateGroupType.EXACT_MD5) "保留原图" else "最清晰",
+                        isCurrentKeeper = isCurrentKeeper,
+                        keepLabel = if (isDefaultRecommended) group.keepReason.shortBadgeLabel else "已选保留",
+                        winningSpec = if (isDefaultRecommended) group.keepReason.winningSpec else WinningSpec.NONE,
                         isSelectedForDelete = isSelectedForDelete,
-                        onClick = { onToggleSelect(item.mediaId) }
+                        onCardClick = { onCardTap(item) },
+                        onToggleCheck = { onToggleSelect(item.mediaId) },
+                        onPromoteAsKeeper = { onPromoteAsKeeper(item.mediaId) }
                     )
                 }
             }
@@ -643,26 +821,28 @@ private fun DuplicateGroupCard(
 @Composable
 private fun DuplicatePhotoTile(
     item: PhotoSimilarityItem,
-    isRecommendedKeep: Boolean,
+    isCurrentKeeper: Boolean,
     keepLabel: String,
+    winningSpec: WinningSpec,
     isSelectedForDelete: Boolean,
-    onClick: () -> Unit
+    onCardClick: () -> Unit,
+    onToggleCheck: () -> Unit,
+    onPromoteAsKeeper: () -> Unit
 ) {
     val colors = EditorialTheme.colors
     val imgModel: Any = remember(item.filePath, item.contentUri) {
         File(item.filePath).takeIf { it.exists() } ?: item.contentUri
     }
-    val sizeKb = item.fileSize / 1024
 
     Column(
         modifier = Modifier
-            .width(136.dp)
-            .clickable(onClick = onClick),
+            .width(152.dp)
+            .clickable(onClick = onCardClick),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(136.dp)
+                .size(152.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(colors.softSurface)
         ) {
@@ -673,7 +853,7 @@ private fun DuplicatePhotoTile(
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (isRecommendedKeep && !isSelectedForDelete) {
+            if (isCurrentKeeper && !isSelectedForDelete) {
                 Surface(
                     color = colors.success.copy(alpha = 0.92f),
                     shape = RoundedCornerShape(999.dp),
@@ -685,6 +865,7 @@ private fun DuplicatePhotoTile(
                         text = keepLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
+                        maxLines = 1,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
@@ -705,15 +886,21 @@ private fun DuplicatePhotoTile(
                 }
             }
 
-            Icon(
-                imageVector = if (isSelectedForDelete) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                contentDescription = if (isSelectedForDelete) "已选中清理" else "保留",
-                tint = if (isSelectedForDelete) colors.danger else Color.White,
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .size(22.dp)
-            )
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onToggleCheck)
+                    .padding(2.dp)
+            ) {
+                Icon(
+                    imageVector = if (isSelectedForDelete) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = if (isSelectedForDelete) "已选中清理" else "保留",
+                    tint = if (isSelectedForDelete) colors.danger else Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
 
         Text(
@@ -724,9 +911,27 @@ private fun DuplicatePhotoTile(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = "${item.width}×${item.height} · $sizeKb KB",
+            text = buildSpecAnnotatedString(item, winningSpec),
             style = MaterialTheme.typography.labelSmall,
-            color = colors.muted
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
+        if (isSelectedForDelete || !isCurrentKeeper) {
+            Surface(
+                color = colors.accentSoft,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onPromoteAsKeeper)
+            ) {
+                Text(
+                    text = "保留这张",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.accent,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                )
+            }
+        }
     }
 }

@@ -38,6 +38,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -90,6 +92,7 @@ import com.photoorganizer.app.domain.classifier.DynamicSubTagAggregator
 import com.photoorganizer.app.domain.cloud.CloudClusterProposal
 import com.photoorganizer.app.domain.cloud.CloudConfig
 import com.photoorganizer.app.domain.scanner.ScanProgress
+import com.photoorganizer.app.domain.triage.AutoConfirmedBatch
 import com.photoorganizer.app.domain.triage.TriageEngine
 import com.photoorganizer.app.ui.MainCategoryCardModel
 import com.photoorganizer.app.ui.WindowLayoutTier
@@ -103,6 +106,11 @@ fun AlbumsScreen(
     visibleCards: List<MainCategoryCardModel>,
     hiddenEmptyCount: Int,
     pendingInboxPhotos: List<PhotoEntity>,
+    recommendedPendingCount: Int,
+    latestAutoConfirmedBatch: AutoConfirmedBatch?,
+    duplicateGroupCount: Int,
+    reclaimableDuplicateBytes: Long,
+    isCleanupBannerDismissed: Boolean,
     aiClusterProposals: List<CloudClusterProposal>,
     isClusteringProposals: Boolean,
     selectedMainCategory: String?,
@@ -119,8 +127,12 @@ fun AlbumsScreen(
     onSelectSubCategory: (String?) -> Unit,
     onStartScan: () -> Unit,
     onConfirmPendingPhoto: (Long) -> Unit,
-    onConfirmAllPending: () -> Unit,
+    onConfirmRecommendedPending: () -> Unit,
     onReassignPendingPhoto: (PhotoEntity) -> Unit,
+    onOpenAutoConfirmedReview: () -> Unit,
+    onDismissAutoConfirmedBanner: (String) -> Unit,
+    onOpenCleanupTab: () -> Unit,
+    onDismissCleanupBanner: () -> Unit,
     onRunAiAutoCluster: () -> Unit,
     onAcceptClusterProposal: (CloudClusterProposal) -> Unit,
     onDismissClusterProposal: (String) -> Unit,
@@ -213,6 +225,11 @@ fun AlbumsScreen(
                 ) {
                     LandscapeMasterFeed(
                         pendingInboxPhotos = pendingInboxPhotos,
+                        recommendedPendingCount = recommendedPendingCount,
+                        latestAutoConfirmedBatch = latestAutoConfirmedBatch,
+                        duplicateGroupCount = duplicateGroupCount,
+                        reclaimableDuplicateBytes = reclaimableDuplicateBytes,
+                        isCleanupBannerDismissed = isCleanupBannerDismissed,
                         reviewingPhotoId = reviewingPhoto?.mediaId,
                         aiClusterProposals = aiClusterProposals,
                         isClusteringProposals = isClusteringProposals,
@@ -226,7 +243,11 @@ fun AlbumsScreen(
                         isScanning = scanProgress.isScanning,
                         onStartScan = onStartScan,
                         onSelectInboxPhoto = { photo -> reviewingInboxPhotoId = photo.mediaId },
-                        onConfirmAllPending = onConfirmAllPending,
+                        onConfirmRecommendedPending = onConfirmRecommendedPending,
+                        onOpenAutoConfirmedReview = onOpenAutoConfirmedReview,
+                        onDismissAutoConfirmedBanner = onDismissAutoConfirmedBanner,
+                        onOpenCleanupTab = onOpenCleanupTab,
+                        onDismissCleanupBanner = onDismissCleanupBanner,
                         onRunAiAutoCluster = onRunAiAutoCluster,
                         onAcceptClusterProposal = onAcceptClusterProposal,
                         onDismissClusterProposal = onDismissClusterProposal,
@@ -356,6 +377,11 @@ fun AlbumsScreen(
             PortraitSchemeCFeed(
                 isTabletPortrait = layoutTier.isTabletPortrait,
                 pendingInboxPhotos = pendingInboxPhotos,
+                recommendedPendingCount = recommendedPendingCount,
+                latestAutoConfirmedBatch = latestAutoConfirmedBatch,
+                duplicateGroupCount = duplicateGroupCount,
+                reclaimableDuplicateBytes = reclaimableDuplicateBytes,
+                isCleanupBannerDismissed = isCleanupBannerDismissed,
                 aiClusterProposals = aiClusterProposals,
                 isClusteringProposals = isClusteringProposals,
                 cloudReady = cloudConfig.isReady,
@@ -367,8 +393,12 @@ fun AlbumsScreen(
                 isScanning = scanProgress.isScanning,
                 onStartScan = onStartScan,
                 onConfirmPendingPhoto = onConfirmPendingPhoto,
-                onConfirmAllPending = onConfirmAllPending,
+                onConfirmRecommendedPending = onConfirmRecommendedPending,
                 onReassignPendingPhoto = onReassignPendingPhoto,
+                onOpenAutoConfirmedReview = onOpenAutoConfirmedReview,
+                onDismissAutoConfirmedBanner = onDismissAutoConfirmedBanner,
+                onOpenCleanupTab = onOpenCleanupTab,
+                onDismissCleanupBanner = onDismissCleanupBanner,
                 onRunAiAutoCluster = onRunAiAutoCluster,
                 onAcceptClusterProposal = onAcceptClusterProposal,
                 onDismissClusterProposal = onDismissClusterProposal,
@@ -556,10 +586,147 @@ private fun Solution3ConfirmedSyncStrip(
     }
 }
 
+private fun formatReclaimableSize(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 0.1) {
+        String.format("%.1f MB", mb)
+    } else {
+        val kb = (bytes / 1024L).coerceAtLeast(1L)
+        "$kb KB"
+    }
+}
+
+@Composable
+private fun PreTriageCleanupBanner(
+    duplicateGroupCount: Int,
+    reclaimableBytes: Long,
+    compact: Boolean,
+    onOpenCleanup: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = EditorialTheme.colors
+    val sizeText = remember(reclaimableBytes) { formatReclaimableSize(reclaimableBytes) }
+    val copy = if (compact) {
+        "发现 $duplicateGroupCount 组重复/相似（可省 $sizeText），先清理 ›"
+    } else {
+        "发现 $duplicateGroupCount 组重复或相似照片（可省 $sizeText），先清理再整理 ›"
+    }
+    Surface(
+        color = colors.card,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, colors.border),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpenCleanup)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.CleaningServices,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = copy,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.ink,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "关闭提示",
+                    tint = colors.muted,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutoConfirmedReviewStrip(
+    count: Int,
+    onOpenReview: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = EditorialTheme.colors
+    Surface(
+        color = colors.successSoft,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, colors.success.copy(alpha = 0.28f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpenReview)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.CheckCircle,
+                contentDescription = null,
+                tint = colors.success,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "本次自动归档 $count 张，点此抽查 ›",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.success,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "忽略提示",
+                    tint = colors.muted,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun PortraitSchemeCFeed(
     isTabletPortrait: Boolean,
     pendingInboxPhotos: List<PhotoEntity>,
+    recommendedPendingCount: Int,
+    latestAutoConfirmedBatch: AutoConfirmedBatch?,
+    duplicateGroupCount: Int,
+    reclaimableDuplicateBytes: Long,
+    isCleanupBannerDismissed: Boolean,
     aiClusterProposals: List<CloudClusterProposal>,
     isClusteringProposals: Boolean,
     cloudReady: Boolean,
@@ -571,8 +738,12 @@ private fun PortraitSchemeCFeed(
     isScanning: Boolean,
     onStartScan: () -> Unit,
     onConfirmPendingPhoto: (Long) -> Unit,
-    onConfirmAllPending: () -> Unit,
+    onConfirmRecommendedPending: () -> Unit,
     onReassignPendingPhoto: (PhotoEntity) -> Unit,
+    onOpenAutoConfirmedReview: () -> Unit,
+    onDismissAutoConfirmedBanner: (String) -> Unit,
+    onOpenCleanupTab: () -> Unit,
+    onDismissCleanupBanner: () -> Unit,
     onRunAiAutoCluster: () -> Unit,
     onAcceptClusterProposal: (CloudClusterProposal) -> Unit,
     onDismissClusterProposal: (String) -> Unit,
@@ -596,6 +767,30 @@ private fun PortraitSchemeCFeed(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Pre-triage duplicate cleanup banner
+        if (duplicateGroupCount > 0 && !isCleanupBannerDismissed) {
+            item(key = "pre_triage_cleanup_banner") {
+                PreTriageCleanupBanner(
+                    duplicateGroupCount = duplicateGroupCount,
+                    reclaimableBytes = reclaimableDuplicateBytes,
+                    compact = false,
+                    onOpenCleanup = onOpenCleanupTab,
+                    onDismiss = onDismissCleanupBanner
+                )
+            }
+        }
+
+        // Auto-archived spot-check strip
+        if (latestAutoConfirmedBatch != null && latestAutoConfirmedBatch.photos.isNotEmpty()) {
+            item(key = "auto_confirmed_review_strip") {
+                AutoConfirmedReviewStrip(
+                    count = latestAutoConfirmedBatch.photos.size,
+                    onOpenReview = onOpenAutoConfirmedReview,
+                    onDismiss = { onDismissAutoConfirmedBanner(latestAutoConfirmedBatch.batchId) }
+                )
+            }
+        }
+
         // Section 1: Pending Triage Inbox
         if (totalCount == 0) {
             item(key = "empty_library_onboarding") {
@@ -658,20 +853,22 @@ private fun PortraitSchemeCFeed(
                                 }
                             }
                         }
-                        Surface(
-                            color = colors.accentSoft,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable(onClick = onConfirmAllPending)
-                        ) {
-                            Text(
-                                text = if (showDiscoverChip) "全部采纳" else "全部一键采纳",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.accent,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
+                        if (recommendedPendingCount > 0) {
+                            Surface(
+                                color = colors.accentSoft,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(onClick = onConfirmRecommendedPending)
+                            ) {
+                                Text(
+                                    text = "采纳推荐项 ($recommendedPendingCount)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.accent,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -855,6 +1052,11 @@ private fun PortraitSchemeCFeed(
 @Composable
 private fun LandscapeMasterFeed(
     pendingInboxPhotos: List<PhotoEntity>,
+    recommendedPendingCount: Int,
+    latestAutoConfirmedBatch: AutoConfirmedBatch?,
+    duplicateGroupCount: Int,
+    reclaimableDuplicateBytes: Long,
+    isCleanupBannerDismissed: Boolean,
     reviewingPhotoId: Long?,
     aiClusterProposals: List<CloudClusterProposal>,
     isClusteringProposals: Boolean,
@@ -868,7 +1070,11 @@ private fun LandscapeMasterFeed(
     isScanning: Boolean,
     onStartScan: () -> Unit,
     onSelectInboxPhoto: (PhotoEntity) -> Unit,
-    onConfirmAllPending: () -> Unit,
+    onConfirmRecommendedPending: () -> Unit,
+    onOpenAutoConfirmedReview: () -> Unit,
+    onDismissAutoConfirmedBanner: (String) -> Unit,
+    onOpenCleanupTab: () -> Unit,
+    onDismissCleanupBanner: () -> Unit,
     onRunAiAutoCluster: () -> Unit,
     onAcceptClusterProposal: (CloudClusterProposal) -> Unit,
     onDismissClusterProposal: (String) -> Unit,
@@ -885,6 +1091,28 @@ private fun LandscapeMasterFeed(
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (duplicateGroupCount > 0 && !isCleanupBannerDismissed) {
+            item(key = "landscape_cleanup_banner") {
+                PreTriageCleanupBanner(
+                    duplicateGroupCount = duplicateGroupCount,
+                    reclaimableBytes = reclaimableDuplicateBytes,
+                    compact = true,
+                    onOpenCleanup = onOpenCleanupTab,
+                    onDismiss = onDismissCleanupBanner
+                )
+            }
+        }
+
+        if (latestAutoConfirmedBatch != null && latestAutoConfirmedBatch.photos.isNotEmpty()) {
+            item(key = "landscape_auto_confirmed_strip") {
+                AutoConfirmedReviewStrip(
+                    count = latestAutoConfirmedBatch.photos.size,
+                    onOpenReview = onOpenAutoConfirmedReview,
+                    onDismiss = { onDismissAutoConfirmedBanner(latestAutoConfirmedBatch.batchId) }
+                )
+            }
+        }
+
         // Compact Pending Triage Inbox
         if (totalCount == 0) {
             item(key = "landscape_empty") {
@@ -916,20 +1144,22 @@ private fun LandscapeMasterFeed(
                                 fontWeight = FontWeight.SemiBold,
                                 color = colors.ink
                             )
-                            Surface(
-                                color = colors.accentSoft,
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable(onClick = onConfirmAllPending)
-                            ) {
-                                Text(
-                                    text = "全部采纳",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.accent,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                )
+                            if (recommendedPendingCount > 0) {
+                                Surface(
+                                    color = colors.accentSoft,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable(onClick = onConfirmRecommendedPending)
+                                ) {
+                                    Text(
+                                        text = "采纳推荐项 ($recommendedPendingCount)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.accent,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
 
