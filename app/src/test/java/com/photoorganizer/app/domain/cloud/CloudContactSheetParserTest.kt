@@ -16,22 +16,22 @@ class CloudContactSheetParserTest {
               "results": [
                 {
                   "slot": "#01",
-                  "mainCategory": "游戏记录与美图",
-                  "subCategory": "逆水寒_外观图鉴攻略",
+                  "mainCategory": "聊天与截图",
+                  "subTag": "游戏截图",
                   "confidence": 0.92,
-                  "reason": "古风时装外观染色攻略图"
+                  "reason": "古风游戏外观界面截图"
                 },
                 {
                   "slot": "#02",
-                  "mainCategory": "旅游美食与休闲阅读",
-                  "subCategory": "美食与菜谱",
+                  "mainCategory": "风景与美食",
+                  "subTag": "美食探店",
                   "confidence": 0.89,
                   "reason": "火锅与甜品探店照"
                 },
                 {
                   "slot": "#16",
-                  "mainCategory": "插画壁纸与修图素材",
-                  "subCategory": "表情包与搞笑段子",
+                  "mainCategory": "壁纸与素材",
+                  "subTag": "表情包",
                   "confidence": 0.84,
                   "reason": "熊猫头搞笑配字"
                 }
@@ -43,26 +43,28 @@ class CloudContactSheetParserTest {
         val parsed = CloudContactSheetParser.parse(raw, DefaultCategories.DEFAULT_RULES)
         assertEquals(3, parsed.size)
         assertEquals(1, parsed[0].slotNumber)
-        assertEquals("游戏记录与美图", parsed[0].mainCategory)
-        assertEquals("逆水寒_外观图鉴攻略", parsed[0].subCategory)
+        assertEquals("聊天与截图", parsed[0].mainCategory)
+        assertEquals("游戏截图", parsed[0].subCategory)
         assertEquals(0.92f, parsed[0].confidence, 0.001f)
 
         assertEquals(2, parsed[1].slotNumber)
-        assertEquals("美食与菜谱", parsed[1].subCategory)
+        assertEquals("风景与美食", parsed[1].mainCategory)
+        assertEquals("美食探店", parsed[1].subCategory)
 
         assertEquals(16, parsed[2].slotNumber)
-        assertEquals("表情包与搞笑段子", parsed[2].subCategory)
+        assertEquals("壁纸与素材", parsed[2].mainCategory)
+        assertEquals("表情包", parsed[2].subCategory)
     }
 
     @Test
     fun handlesRawArrayRecoversSubCategoryAndDropsInvalidOrDuplicateSlots() {
         val raw = """
             [
-              {"id": 1, "main_category": "错误的父类名", "sub_category": "猫咪萌宠", "score": 0.91},
-              {"id": 1, "main_category": "网文写作干货", "sub_category": "网文创作方法与教程", "score": 0.80},
-              {"id": 2, "main_category": "学习笔记与AI产品干货", "sub_category": "不存在的子类", "score": 0.78},
+              {"id": 1, "main_category": "错误的父类名", "sub_category": "人像与日常", "score": 0.91},
+              {"id": 1, "main_category": "笔记与资料", "sub_category": "笔记与资料", "score": 0.80},
+              {"id": 2, "main_category": "笔记与资料", "sub_category": "不存在的子类", "score": 0.78},
               {"id": 3, "main_category": "完全编造的类", "sub_category": "完全编造的子类", "score": 0.99},
-              {"id": 17, "main_category": "网文写作干货", "sub_category": "网文创作方法与教程", "score": 0.95}
+              {"id": 17, "main_category": "笔记与资料", "sub_category": "笔记与资料", "score": 0.95}
             ]
         """.trimIndent()
 
@@ -71,13 +73,13 @@ class CloudContactSheetParserTest {
 
         // Slot #1 recovered mainCategory from valid subCategory
         assertEquals(1, parsed[0].slotNumber)
-        assertEquals("个人生活与宠物", parsed[0].mainCategory)
-        assertEquals("猫咪萌宠", parsed[0].subCategory)
+        assertEquals("人像与日常", parsed[0].mainCategory)
+        assertEquals("人像与日常", parsed[0].subCategory)
 
-        // Slot #2 fell back to first subcategory of valid mainCategory
+        // Slot #2 fell back to default subcategory of valid mainCategory
         assertEquals(2, parsed[1].slotNumber)
-        assertEquals("学习笔记与AI产品干货", parsed[1].mainCategory)
-        assertEquals("AI与产品学习", parsed[1].subCategory)
+        assertEquals("笔记与资料", parsed[1].mainCategory)
+        assertEquals("笔记与资料", parsed[1].subCategory)
     }
 
     @Test

@@ -21,7 +21,11 @@ object SyncStatus {
 object ReviewStatus {
     const val PENDING = "PENDING"
     const val CONFIRMED = "CONFIRMED"
+    const val AUTO_CONFIRMED = "AUTO_CONFIRMED"
     const val SKIPPED = "SKIPPED"
+
+    fun isOrganized(status: String): Boolean =
+        status == CONFIRMED || status == AUTO_CONFIRMED
 }
 
 @Entity(
@@ -31,7 +35,8 @@ object ReviewStatus {
         Index(value = ["mainCategory", "subCategory"]),
         Index(value = ["md5Hash"]),
         Index(value = ["syncStatus"]),
-        Index(value = ["reviewStatus"])
+        Index(value = ["reviewStatus"]),
+        Index(value = ["autoConfirmedBatchId"])
     ]
 )
 data class PhotoEntity(
@@ -66,7 +71,8 @@ data class PhotoEntity(
     val syncedPath: String? = null,
     val originalRelativePath: String? = null,
     val lastAnalyzedModifiedSec: Long = 0L,
-    val reviewStatus: String = ReviewStatus.PENDING
+    val reviewStatus: String = ReviewStatus.PENDING,
+    val autoConfirmedBatchId: String? = null
 )
 
 @Fts4(contentEntity = PhotoEntity::class)

@@ -30,7 +30,7 @@ class DynamicSubTagTest {
             ),
             aggregated
         )
-        assertTrue(DynamicSubTagAggregator.shouldShowChipBar("个人生活与宠物", aggregated))
+        assertTrue(DynamicSubTagAggregator.shouldShowChipBar("人像与日常", aggregated))
     }
 
     @Test

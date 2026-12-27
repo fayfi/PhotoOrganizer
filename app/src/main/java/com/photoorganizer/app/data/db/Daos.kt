@@ -51,16 +51,19 @@ interface PhotoDao {
     @Query("SELECT * FROM photos ORDER BY dateTakenMs DESC")
     suspend fun getAllPhotosOnce(): List<PhotoEntity>
 
+    @Query("SELECT DISTINCT mainCategory FROM photos")
+    suspend fun getDistinctMainCategories(): List<String>
+
     @Query("SELECT COUNT(*) FROM photos")
     fun observeTotalCount(): Flow<Int>
 
     @Query("SELECT COUNT(*) FROM photos WHERE syncStatus IN ('UNSYNCED', 'OUT_OF_SYNC', 'VIRTUAL')")
     fun observePendingSyncCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM photos WHERE syncStatus IN ('UNSYNCED', 'OUT_OF_SYNC', 'VIRTUAL') AND reviewStatus = 'CONFIRMED'")
+    @Query("SELECT COUNT(*) FROM photos WHERE syncStatus IN ('UNSYNCED', 'OUT_OF_SYNC', 'VIRTUAL') AND reviewStatus IN ('CONFIRMED', 'AUTO_CONFIRMED')")
     fun observeConfirmedPendingSyncCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM photos WHERE syncStatus = 'OUT_OF_SYNC' AND reviewStatus = 'CONFIRMED'")
+    @Query("SELECT COUNT(*) FROM photos WHERE syncStatus = 'OUT_OF_SYNC' AND reviewStatus IN ('CONFIRMED', 'AUTO_CONFIRMED')")
     fun observeConfirmedOutOfSyncCount(): Flow<Int>
 
     @Query("SELECT mediaId, filePath, folderPath, lastAnalyzedModifiedSec, syncStatus FROM photos")
@@ -102,6 +105,9 @@ interface PhotoDao {
 
     @Query("SELECT * FROM photos WHERE mediaId = :mediaId LIMIT 1")
     fun observeById(mediaId: Long): Flow<PhotoEntity?>
+
+    @Query("SELECT * FROM photos WHERE md5Hash = :md5Hash LIMIT 1")
+    suspend fun findFirstByMd5(md5Hash: String): PhotoEntity?
 
     /**
      * Combines Room FTS4 (indexed with CJK unigrams + bigrams) and LIKE substring matching
@@ -177,7 +183,7 @@ interface PhotoDao {
     @Query("SELECT * FROM photos WHERE syncStatus IN ('UNSYNCED', 'OUT_OF_SYNC', 'VIRTUAL') ORDER BY dateTakenMs DESC")
     suspend fun getPendingSyncPhotos(): List<PhotoEntity>
 
-    @Query("SELECT * FROM photos WHERE syncStatus IN ('UNSYNCED', 'OUT_OF_SYNC', 'VIRTUAL') AND reviewStatus = 'CONFIRMED' ORDER BY dateTakenMs DESC")
+    @Query("SELECT * FROM photos WHERE syncStatus IN ('UNSYNCED', 'OUT_OF_SYNC', 'VIRTUAL') AND reviewStatus IN ('CONFIRMED', 'AUTO_CONFIRMED') ORDER BY dateTakenMs DESC")
     suspend fun getConfirmedPendingSyncPhotos(): List<PhotoEntity>
 
     @Query("SELECT * FROM photos WHERE syncStatus IN ('UNSYNCED', 'OUT_OF_SYNC', 'VIRTUAL') AND mainCategory = :mainCategory ORDER BY dateTakenMs DESC")
@@ -196,6 +202,7 @@ interface PhotoDao {
             classificationReason = '用户手动分类',
             ocrSearchTokens = :searchTokens,
             reviewStatus = 'CONFIRMED',
+            autoConfirmedBatchId = NULL,
             syncStatus = :syncStatus
         WHERE mediaId = :mediaId
         """
@@ -222,11 +229,38 @@ interface PhotoDao {
         searchTokens: String
     )
 
-    @Query("UPDATE photos SET reviewStatus = :status WHERE mediaId = :mediaId")
+    @Query(
+        """
+        UPDATE photos
+        SET reviewStatus = :status,
+            autoConfirmedBatchId = CASE WHEN :status = 'AUTO_CONFIRMED' THEN autoConfirmedBatchId ELSE NULL END
+        WHERE mediaId = :mediaId
+        """
+    )
     suspend fun updateReviewStatus(mediaId: Long, status: String)
 
-    @Query("UPDATE photos SET reviewStatus = 'CONFIRMED' WHERE reviewStatus = 'PENDING'")
-    suspend fun confirmAllPending(): Int
+    @Query(
+        """
+        UPDATE photos
+        SET reviewStatus = 'CONFIRMED',
+            autoConfirmedBatchId = NULL
+        WHERE reviewStatus = 'PENDING'
+          AND confidence >= :minConfidence
+          AND mainCategory NOT IN ('未分类', '其他')
+        """
+    )
+    suspend fun confirmRecommendedPending(minConfidence: Float = 0.60f): Int
+
+    @Query(
+        """
+        UPDATE photos
+        SET reviewStatus = 'PENDING',
+            autoConfirmedBatchId = NULL
+        WHERE reviewStatus = 'AUTO_CONFIRMED'
+          AND autoConfirmedBatchId = :batchId
+        """
+    )
+    suspend fun revertAutoConfirmedBatch(batchId: String): Int
 
     @Query(
         """
@@ -247,6 +281,7 @@ interface PhotoDao {
         SET mainCategory = '未分类',
             subCategory = '',
             reviewStatus = 'PENDING',
+            autoConfirmedBatchId = NULL,
             syncStatus = CASE
                 WHEN syncStatus = 'SYNCED' THEN 'OUT_OF_SYNC'
                 ELSE syncStatus
@@ -329,6 +364,9 @@ interface CategoryDao {
 
     @Query("DELETE FROM category_definitions WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM category_definitions WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 
     @Query("DELETE FROM category_definitions WHERE mainCategory = :mainCategory")
     suspend fun deleteByMainCategory(mainCategory: String)

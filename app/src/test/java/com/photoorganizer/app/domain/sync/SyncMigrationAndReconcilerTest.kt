@@ -43,6 +43,31 @@ class SyncMigrationAndReconcilerTest {
     }
 
     @Test
+    fun migration3To4AddsAutoConfirmedBatchIdAndIndexNonDestructively() {
+        assertEquals(3, AppDatabase.MIGRATION_3_4.startVersion)
+        assertEquals(4, AppDatabase.MIGRATION_3_4.endVersion)
+
+        val executedSql = mutableListOf<String>()
+        val fakeDb = Proxy.newProxyInstance(
+            SupportSQLiteDatabase::class.java.classLoader,
+            arrayOf(SupportSQLiteDatabase::class.java)
+        ) { _, method, args ->
+            if (method.name == "execSQL" && args != null && args.isNotEmpty()) {
+                executedSql.add(args[0] as String)
+            }
+            null
+        } as SupportSQLiteDatabase
+
+        AppDatabase.MIGRATION_3_4.migrate(fakeDb)
+
+        assertEquals(AppDatabase.MIGRATION_3_4_SQL, executedSql)
+        assertTrue(executedSql.any { it.contains("ALTER TABLE photos ADD COLUMN autoConfirmedBatchId", ignoreCase = true) })
+        assertTrue(executedSql.any { it.contains("index_photos_autoConfirmedBatchId", ignoreCase = true) })
+        assertFalse(executedSql.any { it.contains("DROP ", ignoreCase = true) })
+        assertFalse(executedSql.any { it.contains("DELETE ", ignoreCase = true) })
+    }
+
+    @Test
     fun threeStateTransitionsOnCategoryMutationsPreserveUnsyncedAndFlagOutOfSync() {
         val syncedInLife = "/storage/emulated/0/Pictures/拾光分类/生活随拍/IMG_001.jpg"
 

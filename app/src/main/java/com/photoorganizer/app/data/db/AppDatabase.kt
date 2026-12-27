@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.photoorganizer.app.domain.classifier.CategoryTaxonomyHelper
 import com.photoorganizer.app.domain.classifier.DefaultCategories
 
 @Database(
@@ -15,7 +16,7 @@ import com.photoorganizer.app.domain.classifier.DefaultCategories
         CategoryDefinitionEntity::class,
         SyncHistoryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -26,8 +27,22 @@ abstract class AppDatabase : RoomDatabase() {
 
     suspend fun ensureDefaultCategoriesSeeded() {
         val dao = categoryDao()
-        if (dao.count() == 0) {
-            dao.upsertAll(DefaultCategories.DEFAULT_RULES.map { CategoryDefinitionEntity.fromRule(it) })
+        val existing = dao.getAllOnce()
+        val usedMains = if (existing.isNotEmpty()) {
+            photoDao().getDistinctMainCategories().toSet()
+        } else {
+            emptySet()
+        }
+        val plan = CategoryTaxonomyHelper.planLegacyBuiltInUpgrade(
+            existingRules = existing.map { it.toRule() },
+            usedPhotoMainCategories = usedMains
+        )
+        if (!plan.shouldUpgrade) return
+        if (plan.deleteRuleIds.isNotEmpty()) {
+            dao.deleteByIds(plan.deleteRuleIds)
+        }
+        if (plan.upsertRules.isNotEmpty()) {
+            dao.upsertAll(plan.upsertRules.map { CategoryDefinitionEntity.fromRule(it) })
         }
     }
 
@@ -57,6 +72,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4_SQL: List<String> = listOf(
+            "ALTER TABLE photos ADD COLUMN autoConfirmedBatchId TEXT DEFAULT NULL",
+            "CREATE INDEX IF NOT EXISTS index_photos_autoConfirmedBatchId ON photos(autoConfirmedBatchId)"
+        )
+
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_3_4_SQL.forEach { sql -> db.execSQL(sql) }
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -64,7 +90,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "photo_organizer.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

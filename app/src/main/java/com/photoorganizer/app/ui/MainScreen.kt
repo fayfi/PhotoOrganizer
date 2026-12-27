@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.photoorganizer.app.data.db.PhotoEntity
 import com.photoorganizer.app.domain.classifier.DynamicSubTagAggregator
 import com.photoorganizer.app.ui.components.AiEngineBottomSheet
+import com.photoorganizer.app.ui.components.AutoConfirmedReviewBottomSheet
 import com.photoorganizer.app.ui.components.CreateCategoryBottomSheet
 import com.photoorganizer.app.ui.components.ManageCategoriesBottomSheet
 import com.photoorganizer.app.ui.components.PhotoViewerDialog
@@ -96,6 +97,8 @@ fun MainScreen(
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val allPhotos by viewModel.allPhotos.collectAsStateWithLifecycle()
     val pendingInboxPhotos by viewModel.pendingInboxPhotos.collectAsStateWithLifecycle()
+    val recommendedPendingCount by viewModel.recommendedPendingCount.collectAsStateWithLifecycle()
+    val latestAutoConfirmedBatch by viewModel.latestAutoConfirmedBatch.collectAsStateWithLifecycle()
     val totalCount by viewModel.totalPhotoCount.collectAsStateWithLifecycle()
     val confirmedPendingSyncCount by viewModel.confirmedPendingSyncCount.collectAsStateWithLifecycle()
     val confirmedOutOfSyncCount by viewModel.confirmedOutOfSyncCount.collectAsStateWithLifecycle()
@@ -126,6 +129,8 @@ fun MainScreen(
     var aiEngineHintBanner by remember { mutableStateOf<String?>(null) }
     var showCreateCategorySheet by remember { mutableStateOf(false) }
     var showManageCategoriesSheet by remember { mutableStateOf(false) }
+    var showAutoConfirmedSheet by remember { mutableStateOf(false) }
+    var dismissedCleanupGroupCount by remember { mutableStateOf<Int?>(null) }
     var reassigningPhoto by remember { mutableStateOf<PhotoEntity?>(null) }
 
     val viewingPhoto = remember(viewingPhotoId, allPhotos) {
@@ -241,6 +246,11 @@ fun MainScreen(
                                 visibleCards = visibleAlbumCards,
                                 hiddenEmptyCount = hiddenEmptyNames.size,
                                 pendingInboxPhotos = pendingInboxPhotos,
+                                recommendedPendingCount = recommendedPendingCount,
+                                latestAutoConfirmedBatch = latestAutoConfirmedBatch,
+                                duplicateGroupCount = duplicatesState.totalGroupCount,
+                                reclaimableDuplicateBytes = duplicatesState.reclaimableBytes,
+                                isCleanupBannerDismissed = dismissedCleanupGroupCount == duplicatesState.totalGroupCount,
                                 aiClusterProposals = aiClusterProposals,
                                 isClusteringProposals = isClusteringProposals,
                                 selectedMainCategory = selectedMain,
@@ -257,8 +267,16 @@ fun MainScreen(
                                 onSelectSubCategory = viewModel::selectSubCategory,
                                 onStartScan = { guardReadThen { viewModel.startScan(forceReanalyze = false) } },
                                 onConfirmPendingPhoto = viewModel::confirmPendingPhoto,
-                                onConfirmAllPending = viewModel::confirmAllPendingPhotos,
+                                onConfirmRecommendedPending = viewModel::confirmRecommendedPendingPhotos,
                                 onReassignPendingPhoto = { photo -> reassigningPhoto = photo },
+                                onOpenAutoConfirmedReview = { showAutoConfirmedSheet = true },
+                                onDismissAutoConfirmedBanner = { batchId ->
+                                    viewModel.dismissAutoConfirmedBatchBanner(batchId)
+                                },
+                                onOpenCleanupTab = { currentTab = MainTab.CLEANUP },
+                                onDismissCleanupBanner = {
+                                    dismissedCleanupGroupCount = duplicatesState.totalGroupCount
+                                },
                                 onRunAiAutoCluster = {
                                     if (!settings.cloudConfig.isConfigured) {
                                         openAiEngine("配置视觉模型后，即可分析待整理照片并自动发现新分类。")
@@ -406,6 +424,21 @@ fun MainScreen(
                 onDismiss = { showCreateCategorySheet = false },
                 onCreate = { name, desc, rematch ->
                     viewModel.createCustomCategory(name, desc, rematch)
+                }
+            )
+        }
+
+        // Auto-Confirmed Batch Spot-Check ModalBottomSheet
+        val activeAutoBatch = latestAutoConfirmedBatch
+        if (showAutoConfirmedSheet && activeAutoBatch != null) {
+            AutoConfirmedReviewBottomSheet(
+                batch = activeAutoBatch,
+                constrainWidth = layoutTier.isTabletOrLarger,
+                onDismiss = { showAutoConfirmedSheet = false },
+                onOpenPhoto = { photo -> viewingPhotoId = photo.mediaId },
+                onReassignPhoto = { photo -> reassigningPhoto = photo },
+                onRevertBatch = { batchId ->
+                    viewModel.revertAutoConfirmedBatch(batchId)
                 }
             )
         }

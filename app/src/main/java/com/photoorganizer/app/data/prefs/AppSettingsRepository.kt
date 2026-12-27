@@ -22,7 +22,7 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 
 data class AppSettings(
     val themeMode: AppThemeMode = AppThemeMode.WARM_EDITORIAL,
-    val activePresetPackId: String = CategoryPresetPack.FULL_DEFAULT.id,
+    val activePresetPackId: String = CategoryPresetPack.GENERIC_DEFAULT.id,
     val scanDcim: Boolean = true,
     val scanPictures: Boolean = true,
     val scanMiShare: Boolean = true,
@@ -30,6 +30,8 @@ data class AppSettings(
     val skipHiddenAndCache: Boolean = true,
     val privacyShieldEnabled: Boolean = true,
     val autoBackgroundScanEnabled: Boolean = true,
+    val hasCompletedInitialScan: Boolean = false,
+    val dismissedAutoBatchId: String? = null,
     val cloudConfig: CloudConfig = CloudConfig()
 ) {
     fun activeScanRoots(): List<String> {
@@ -55,6 +57,8 @@ class AppSettingsRepository(private val context: Context) {
         val SKIP_HIDDEN_CACHE = booleanPreferencesKey("skip_hidden_cache")
         val PRIVACY_SHIELD = booleanPreferencesKey("privacy_shield")
         val AUTO_BG_SCAN = booleanPreferencesKey("auto_bg_scan")
+        val HAS_COMPLETED_INITIAL_SCAN = booleanPreferencesKey("has_completed_initial_scan")
+        val DISMISSED_AUTO_BATCH_ID = stringPreferencesKey("dismissed_auto_batch_id")
 
         val CLOUD_ENABLED = booleanPreferencesKey("cloud_enabled")
         val CLOUD_STRATEGY_MODE = stringPreferencesKey("cloud_strategy_mode")
@@ -74,7 +78,7 @@ class AppSettingsRepository(private val context: Context) {
 
         AppSettings(
             themeMode = AppThemeMode.fromId(prefs[Keys.THEME_MODE]),
-            activePresetPackId = prefs[Keys.PRESET_PACK_ID] ?: CategoryPresetPack.FULL_DEFAULT.id,
+            activePresetPackId = CategoryPresetPack.fromId(prefs[Keys.PRESET_PACK_ID]).id,
             scanDcim = prefs[Keys.SCAN_DCIM] ?: true,
             scanPictures = prefs[Keys.SCAN_PICTURES] ?: true,
             scanMiShare = prefs[Keys.SCAN_MISHARE] ?: true,
@@ -82,6 +86,8 @@ class AppSettingsRepository(private val context: Context) {
             skipHiddenAndCache = prefs[Keys.SKIP_HIDDEN_CACHE] ?: true,
             privacyShieldEnabled = prefs[Keys.PRIVACY_SHIELD] ?: true,
             autoBackgroundScanEnabled = prefs[Keys.AUTO_BG_SCAN] ?: true,
+            hasCompletedInitialScan = prefs[Keys.HAS_COMPLETED_INITIAL_SCAN] ?: false,
+            dismissedAutoBatchId = prefs[Keys.DISMISSED_AUTO_BATCH_ID]?.takeIf { it.isNotBlank() },
             cloudConfig = CloudConfig(
                 enabled = strategyMode != CloudStrategyMode.OFFLINE_ONLY,
                 strategyMode = strategyMode,
@@ -140,6 +146,20 @@ class AppSettingsRepository(private val context: Context) {
 
     suspend fun setAutoBackgroundScanEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.AUTO_BG_SCAN] = enabled }
+    }
+
+    suspend fun setHasCompletedInitialScan(completed: Boolean) {
+        context.settingsDataStore.edit { it[Keys.HAS_COMPLETED_INITIAL_SCAN] = completed }
+    }
+
+    suspend fun setDismissedAutoBatchId(batchId: String?) {
+        context.settingsDataStore.edit { prefs ->
+            if (batchId.isNullOrBlank()) {
+                prefs.remove(Keys.DISMISSED_AUTO_BATCH_ID)
+            } else {
+                prefs[Keys.DISMISSED_AUTO_BATCH_ID] = batchId
+            }
+        }
     }
 
     suspend fun updateCloudConfig(config: CloudConfig) {
