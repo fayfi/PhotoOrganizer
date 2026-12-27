@@ -38,34 +38,34 @@ object RuleClassifier {
     )
 
     private val KNOWN_PACKAGES: Map<String, Pair<String, Pair<String, String>?>> = mapOf(
-        "com.netease.nshm" to ("逆水寒手游" to ("游戏记录与美图" to "逆水寒_角色美图与修图")),
-        "com.netease.nsh" to ("逆水寒" to ("游戏记录与美图" to "逆水寒_角色美图与修图")),
-        "com.tencent.tmgp.sgame" to ("王者荣耀" to ("游戏记录与美图" to "王者荣耀与以闪亮之名")),
-        "com.archosaur.vvanna" to ("以闪亮之名" to ("游戏记录与美图" to "王者荣耀与以闪亮之名")),
-        "com.miHoYo.Yuanshen" to ("原神" to ("游戏记录与美图" to "王者荣耀与以闪亮之名")),
-        "com.miHoYo.hkrpg" to ("崩坏：星穹铁道" to ("游戏记录与美图" to "王者荣耀与以闪亮之名")),
-        "com.hpbr.bosszhipin" to ("BOSS直聘" to ("求职招聘与职业发展" to "职位JD与HR沟通")),
-        "com.lietou.mishu" to ("猎聘" to ("求职招聘与职业发展" to "职位JD与HR沟通")),
-        "com.taou.maimai" to ("脉脉" to ("求职招聘与职业发展" to "职位JD与HR沟通")),
-        "com.lagou.app" to ("拉勾招聘" to ("求职招聘与职业发展" to "职位JD与HR沟通")),
-        "com.zhaopin.social" to ("智联招聘" to ("求职招聘与职业发展" to "职位JD与HR沟通")),
+        "com.netease.nshm" to ("逆水寒手游" to ("游戏记录" to "游戏记录")),
+        "com.netease.nsh" to ("逆水寒" to ("游戏记录" to "游戏记录")),
+        "com.tencent.tmgp.sgame" to ("王者荣耀" to ("游戏记录" to "游戏记录")),
+        "com.archosaur.vvanna" to ("以闪亮之名" to ("游戏记录" to "游戏记录")),
+        "com.miHoYo.Yuanshen" to ("原神" to ("游戏记录" to "游戏记录")),
+        "com.miHoYo.hkrpg" to ("崩坏：星穹铁道" to ("游戏记录" to "游戏记录")),
+        "com.hpbr.bosszhipin" to ("BOSS直聘" to ("求职招聘" to "求职招聘")),
+        "com.lietou.mishu" to ("猎聘" to ("求职招聘" to "求职招聘")),
+        "com.taou.maimai" to ("脉脉" to ("求职招聘" to "求职招聘")),
+        "com.lagou.app" to ("拉勾招聘" to ("求职招聘" to "求职招聘")),
+        "com.zhaopin.social" to ("智联招聘" to ("求职招聘" to "求职招聘")),
         "com.xingin.xhs" to ("小红书" to null),
-        "com.tencent.mm" to ("微信" to null),
-        "com.tencent.mobileqq" to ("QQ" to null),
+        "com.tencent.mm" to ("微信" to ("聊天与截图" to "聊天与截图")),
+        "com.tencent.mobileqq" to ("QQ" to ("聊天与截图" to "聊天与截图")),
         "com.ss.android.ugc.aweme" to ("抖音" to null),
         "tv.danmaku.bili" to ("哔哩哔哩" to null),
-        "com.sina.weibo" to ("微博" to ("旅游美食与休闲阅读" to "故事影评与社区随笔")),
-        "com.zhihu.android" to ("知乎" to ("旅游美食与休闲阅读" to "故事影评与社区随笔")),
-        "com.douban.frodo" to ("豆瓣" to ("旅游美食与休闲阅读" to "故事影评与社区随笔")),
-        "com.mt.mtxx.mtxx" to ("美图秀秀" to ("插画壁纸与修图素材" to "修图素材与文字贴纸")),
-        "com.xt.retouch" to ("醒图" to ("插画壁纸与修图素材" to "修图素材与文字贴纸")),
-        "com.meitu.wink" to ("Wink" to ("插画壁纸与修图素材" to "修图素材与文字贴纸")),
-        "com.taobao.taobao" to ("淘宝" to ("摄影穿搭与美妆种草" to "穿搭美妆与饰品")),
-        "com.xunmeng.pinduoduo" to ("拼多多" to ("摄影穿搭与美妆种草" to "家居收纳与好物")),
-        "com.ss.android.lark" to ("飞书" to null),
-        "com.alibaba.android.rimet" to ("钉钉" to null),
-        "com.android.browser" to ("浏览器" to null),
-        "com.android.chrome" to ("Chrome" to null),
+        "com.sina.weibo" to ("微博" to ("聊天与截图" to "聊天与截图")),
+        "com.zhihu.android" to ("知乎" to ("笔记与资料" to "笔记与资料")),
+        "com.douban.frodo" to ("豆瓣" to ("聊天与截图" to "聊天与截图")),
+        "com.mt.mtxx.mtxx" to ("美图秀秀" to ("壁纸与素材" to "壁纸与素材")),
+        "com.xt.retouch" to ("醒图" to ("壁纸与素材" to "壁纸与素材")),
+        "com.meitu.wink" to ("Wink" to ("壁纸与素材" to "壁纸与素材")),
+        "com.taobao.taobao" to ("淘宝" to ("聊天与截图" to "聊天与截图")),
+        "com.xunmeng.pinduoduo" to ("拼多多" to ("聊天与截图" to "聊天与截图")),
+        "com.ss.android.lark" to ("飞书" to ("聊天与截图" to "聊天与截图")),
+        "com.alibaba.android.rimet" to ("钉钉" to ("聊天与截图" to "聊天与截图")),
+        "com.android.browser" to ("浏览器" to ("聊天与截图" to "聊天与截图")),
+        "com.android.chrome" to ("Chrome" to ("聊天与截图" to "聊天与截图")),
         "com.miui.gallery" to ("小米相册" to null)
     )
 
@@ -174,8 +174,8 @@ object RuleClassifier {
             if (appLabel == null) appLabel = "美图/修图"
             reasons.add("美图修图导出")
             if (suggestedMain == null) {
-                suggestedMain = "个人生活与宠物"
-                suggestedSub = "自拍与生活照"
+                suggestedMain = "人像与日常"
+                suggestedSub = "人像与日常"
                 confidence = maxOf(confidence, 0.50f)
             }
         }
@@ -212,8 +212,8 @@ object RuleClassifier {
 
         if (isCamera && !isScreenshot && suggestedMain == null) {
             reasons.add("相机拍摄")
-            suggestedMain = "个人生活与宠物"
-            suggestedSub = "自拍与生活照"
+            suggestedMain = "人像与日常"
+            suggestedSub = "人像与日常"
             confidence = maxOf(confidence, 0.42f)
         }
 

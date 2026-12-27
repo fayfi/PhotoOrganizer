@@ -78,6 +78,10 @@ import com.photoorganizer.app.domain.triage.AutoConfirmedBatch
 import com.photoorganizer.app.ui.MainCategoryCardModel
 import com.photoorganizer.app.ui.theme.EditorialTheme
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -750,8 +754,11 @@ fun AutoConfirmedReviewBottomSheet(
                                             )
                                         }
                                     }
+                                    val friendlyTime = remember(photo.dateTakenMs) {
+                                        formatFriendlyCaptureTime(photo.dateTakenMs)
+                                    }
                                     Text(
-                                        text = photo.fileName,
+                                        text = friendlyTime,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.muted,
                                         maxLines = 1,
@@ -792,5 +799,24 @@ fun AutoConfirmedReviewBottomSheet(
                 }
             }
         }
+    }
+}
+
+internal fun formatFriendlyCaptureTime(
+    dateTakenMs: Long,
+    nowMs: Long = System.currentTimeMillis()
+): String {
+    if (dateTakenMs <= 0L) return "近期拍摄"
+    val target = Calendar.getInstance().apply { timeInMillis = dateTakenMs }
+    val now = Calendar.getInstance().apply { timeInMillis = nowMs }
+    val timeStr = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(dateTakenMs))
+
+    val sameYear = target.get(Calendar.YEAR) == now.get(Calendar.YEAR)
+    val dayDiff = now.get(Calendar.DAY_OF_YEAR) - target.get(Calendar.DAY_OF_YEAR)
+    return when {
+        sameYear && dayDiff == 0 -> "今天 $timeStr"
+        sameYear && dayDiff == 1 -> "昨天 $timeStr"
+        sameYear -> SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(dateTakenMs))
+        else -> SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(dateTakenMs))
     }
 }

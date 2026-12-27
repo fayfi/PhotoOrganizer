@@ -167,7 +167,7 @@ class SimilarityGrouperTest {
             dateModifiedSec = 1000L,
             dateTakenMs = 1_000_000L,
             mimeType = "image/jpeg",
-            mainCategory = "个人生活与宠物",
+            mainCategory = "票据与证件",
             subCategory = "电子凭证",
             confidence = 0.91f,
             classificationSource = ClassificationSource.LOCAL_AI.code,
@@ -184,7 +184,7 @@ class SimilarityGrouperTest {
             currentFileName = "copy_of_orig.jpg",
             currentFilePath = "/storage/emulated/0/Pictures/copy_of_orig.jpg"
         )
-        assertEquals("个人生活与宠物", reused.mainCategory)
+        assertEquals("票据与证件", reused.mainCategory)
         assertEquals("电子凭证", reused.subCategory)
         assertEquals(0.91f, reused.confidence, 0.001f)
         assertEquals("电子发票 支付成功", reused.ocrText)

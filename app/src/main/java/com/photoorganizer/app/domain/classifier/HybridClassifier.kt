@@ -91,16 +91,27 @@ object HybridClassifier {
             val reasons = mutableListOf<String>()
 
             // 1. Package hint match (Layer 1)
+            // Dedicated app packages (e.g. games, recruitment apps) get strong provenance boost
+            // when routing to a matching scene rule or dedicated screenshot rule.
             val pkg = ruleSignal.sourceAppPkg
             if (!pkg.isNullOrBlank() && rule.packageHints.any { it.equals(pkg, ignoreCase = true) }) {
-                val isDedicatedApp = pkg.lowercase() in DEDICATED_DOMAIN_PACKAGES
+                val pkgLower = pkg.lowercase()
+                val isDedicatedApp = pkgLower in DEDICATED_DOMAIN_PACKAGES
+                val isDedicatedChatOrGame = pkgLower in DEDICATED_SCREENSHOT_PACKAGES
+                val matchesSuggested = rule.mainCategory == ruleSignal.suggestedMainCategory ||
+                    rule.subCategory == ruleSignal.suggestedSubCategory
+                val isGenericXhsSave = pkgLower == "com.xingin.xhs" && !ruleSignal.isScreenshot
                 val basePkgBoost = when {
-                    isDedicatedApp && rule.subCategory == ruleSignal.suggestedSubCategory -> 0.94f
-                    isDedicatedApp -> 0.88f
-                    rule.subCategory == ruleSignal.suggestedSubCategory -> 0.38f
+                    isDedicatedApp && matchesSuggested -> 0.94f
+                    isDedicatedApp && rule.mainCategory == "聊天与截图" && isDedicatedChatOrGame -> 0.88f
+                    isDedicatedApp -> 0.52f
+                    isGenericXhsSave -> 0.14f
+                    matchesSuggested -> 0.38f
                     else -> 0.30f
                 }
-                if (isDedicatedApp) matchedDedicatedPkg = true
+                if (isDedicatedApp && (matchesSuggested || (rule.mainCategory == "聊天与截图" && isDedicatedChatOrGame))) {
+                    matchedDedicatedPkg = true
+                }
                 score += basePkgBoost
                 val label = ruleSignal.sourceAppLabel
                 reasons.add(if (!label.isNullOrBlank()) "来自「$label」" else "应用来源识别")
@@ -231,7 +242,10 @@ object HybridClassifier {
             }
 
             // 4. Camera EXIF / Meitu / Photo heuristics
-            val isSelfieBucket = rule.subCategory == "自拍与生活照" || rule.subCategory == "自拍与合照"
+            val isSelfieBucket = rule.id == "default_portrait_daily" ||
+                rule.mainCategory == "人像与日常" ||
+                rule.subCategory == "自拍与生活照" ||
+                rule.subCategory == "自拍与合照"
             if (isSelfieBucket) {
                 if (ruleSignal.isCameraPhoto && ocrLower.length < 20) {
                     score += 0.24f
@@ -243,7 +257,7 @@ object HybridClassifier {
                 }
             }
 
-            // 5. Screenshot without game package slightly penalizes camera-only selfie category
+            // 5. Screenshot slightly penalizes camera-only portrait/daily category
             if (ruleSignal.isScreenshot && isSelfieBucket) {
                 score *= 0.65f
             }
@@ -268,6 +282,17 @@ object HybridClassifier {
         val finalSource: ClassificationSource
         val finalReason: String
 
+        val matchedSuggestedRule = if (ruleSignal.suggestedMainCategory != null) {
+            activeRules.firstOrNull {
+                it.mainCategory == ruleSignal.suggestedMainCategory &&
+                    (ruleSignal.suggestedSubCategory == null || it.subCategory == ruleSignal.suggestedSubCategory)
+            } ?: activeRules.firstOrNull {
+                it.mainCategory == ruleSignal.suggestedMainCategory
+            }
+        } else {
+            null
+        }
+
         if (bestRule != null && bestScore >= 0.22f) {
             val secondBestMainScore = bestScoreByMain.entries
                 .filter { it.key != bestRule.mainCategory }
@@ -280,26 +305,21 @@ object HybridClassifier {
             )
             finalSource = if (bestMatchedByAi) ClassificationSource.LOCAL_AI else ClassificationSource.RULE
             finalReason = bestReasonParts.joinToString(" · ")
-        } else if (ruleSignal.suggestedMainCategory != null && ruleSignal.suggestedSubCategory != null) {
-            finalRule = activeRules.firstOrNull {
-                it.mainCategory == ruleSignal.suggestedMainCategory &&
-                    it.subCategory == ruleSignal.suggestedSubCategory
-            } ?: activeRules.firstOrNull {
-                it.mainCategory == ruleSignal.suggestedMainCategory
-            } ?: activeRules.first()
+        } else if (matchedSuggestedRule != null) {
+            finalRule = matchedSuggestedRule
             finalConfidence = ruleSignal.ruleConfidence.coerceIn(0.30f, 0.85f)
             finalSource = ClassificationSource.RULE
             finalReason = ruleSignal.reason.ifBlank { "目录与文件名规则" }
         } else {
             finalRule = when {
-                ruleSignal.isXiaohongshuSave -> activeRules.firstOrNull {
-                    it.subCategory == "穿搭美妆与饰品" || it.mainCategory.contains("截图")
-                }
                 ruleSignal.isScreenshot -> activeRules.firstOrNull {
-                    it.subCategory == "故事影评与社区随笔" || it.mainCategory.contains("截图")
+                    it.mainCategory == "聊天与截图" || it.mainCategory.contains("截图")
+                }
+                ruleSignal.isXiaohongshuSave -> activeRules.firstOrNull {
+                    it.mainCategory == "笔记与资料" || it.mainCategory == "聊天与截图" || it.mainCategory.contains("穿搭")
                 }
                 else -> activeRules.firstOrNull {
-                    it.subCategory == "自拍与生活照" || it.subCategory == "自拍与合照"
+                    it.mainCategory == "人像与日常" || it.subCategory == "自拍与生活照" || it.subCategory == "自拍与合照"
                 }
             } ?: activeRules.first()
             finalConfidence = 0.28f
@@ -349,6 +369,24 @@ object HybridClassifier {
     private const val DEFAULT_LEGACY_LABEL_CONFIDENCE = 0.72f
 
     private val DEDICATED_DOMAIN_PACKAGES: Set<String> = setOf(
+        "com.netease.nshm",
+        "com.netease.nsh",
+        "com.tencent.tmgp.sgame",
+        "com.archosaur.vvanna",
+        "com.mihoyo.yuanshen",
+        "com.mihoyo.hkrpg",
+        "com.hpbr.bosszhipin",
+        "com.lietou.mishu",
+        "com.taou.maimai",
+        "com.lagou.app",
+        "com.zhaopin.social"
+    )
+
+    /**
+     * Packages whose screenshots deterministically belong to "聊天与截图" when the user
+     * has not imported an optional game/recruitment preset pack.
+     */
+    private val DEDICATED_SCREENSHOT_PACKAGES: Set<String> = setOf(
         "com.netease.nshm",
         "com.netease.nsh",
         "com.tencent.tmgp.sgame",

@@ -17,8 +17,8 @@ class RuleClassifierTest {
         assertTrue(signal.isScreenshot)
         assertEquals("com.netease.nshm", signal.sourceAppPkg)
         assertEquals("逆水寒手游", signal.sourceAppLabel)
-        assertEquals("游戏记录与美图", signal.suggestedMainCategory)
-        assertEquals("逆水寒_角色美图与修图", signal.suggestedSubCategory)
+        assertEquals("游戏记录", signal.suggestedMainCategory)
+        assertEquals("游戏记录", signal.suggestedSubCategory)
         assertEquals("DCIM/Screenshots", signal.folderHint)
         assertTrue(signal.ruleConfidence >= 0.7f)
     }
@@ -31,8 +31,8 @@ class RuleClassifierTest {
         )
         assertEquals("com.hpbr.bosszhipin", signal.sourceAppPkg)
         assertEquals("BOSS直聘", signal.sourceAppLabel)
-        assertEquals("求职招聘与职业发展", signal.suggestedMainCategory)
-        assertEquals("职位JD与HR沟通", signal.suggestedSubCategory)
+        assertEquals("求职招聘", signal.suggestedMainCategory)
+        assertEquals("求职招聘", signal.suggestedSubCategory)
     }
 
     @Test
@@ -55,7 +55,7 @@ class RuleClassifierTest {
             filePath = "/storage/emulated/0/Pictures/Meitu/MEITU_20250410_193000.jpg"
         )
         assertTrue(meitu.isMeituEdit)
-        assertEquals("个人生活与宠物", meitu.suggestedMainCategory)
+        assertEquals("人像与日常", meitu.suggestedMainCategory)
 
         val wx = RuleClassifier.analyze(
             fileName = "mmexport1712345678901.jpg",

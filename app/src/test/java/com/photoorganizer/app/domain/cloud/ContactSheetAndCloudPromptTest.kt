@@ -149,12 +149,12 @@ class ContactSheetAndCloudPromptTest {
               {"slot":"#01","category":"编造的幻觉分类","subTag":"测试","confidence":0.99},
               {"slot":"#02","category":"未分类","subTag":"其他","confidence":0.95},
               {"slot":"#03","category":"已停用相册","subTag":"测试","confidence":0.95},
-              {"slot":"#04","category":"游戏记录与美图","subTag":"角色美图","confidence":0.91}
+              {"slot":"#04","category":"聊天与截图","subTag":"游戏截图","confidence":0.91}
             ]}
         """.trimIndent()
         val parsed = CloudContactSheetParser.parse(raw, DefaultCategories.DEFAULT_RULES + disabledRule, maxSlots = 4)
         assertEquals(1, parsed.size)
         assertEquals(4, parsed.first().slotNumber)
-        assertEquals("游戏记录与美图", parsed.first().mainCategory)
+        assertEquals("聊天与截图", parsed.first().mainCategory)
     }
 }

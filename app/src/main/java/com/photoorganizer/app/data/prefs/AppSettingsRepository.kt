@@ -22,7 +22,7 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 
 data class AppSettings(
     val themeMode: AppThemeMode = AppThemeMode.WARM_EDITORIAL,
-    val activePresetPackId: String = CategoryPresetPack.FULL_DEFAULT.id,
+    val activePresetPackId: String = CategoryPresetPack.GENERIC_DEFAULT.id,
     val scanDcim: Boolean = true,
     val scanPictures: Boolean = true,
     val scanMiShare: Boolean = true,
@@ -78,7 +78,7 @@ class AppSettingsRepository(private val context: Context) {
 
         AppSettings(
             themeMode = AppThemeMode.fromId(prefs[Keys.THEME_MODE]),
-            activePresetPackId = prefs[Keys.PRESET_PACK_ID] ?: CategoryPresetPack.FULL_DEFAULT.id,
+            activePresetPackId = CategoryPresetPack.fromId(prefs[Keys.PRESET_PACK_ID]).id,
             scanDcim = prefs[Keys.SCAN_DCIM] ?: true,
             scanPictures = prefs[Keys.SCAN_PICTURES] ?: true,
             scanMiShare = prefs[Keys.SCAN_MISHARE] ?: true,

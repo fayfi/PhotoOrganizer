@@ -104,7 +104,7 @@ fun CleanupScreen(
     val selectedBytes = remember(selectedDeleteIds, allItemsMap) {
         selectedDeleteIds.sumOf { allItemsMap[it]?.fileSize ?: 0L }
     }
-    val selectedMbText = String.format("%.1f MB", selectedBytes / (1024.0 * 1024.0))
+    val selectedSizeText = remember(selectedBytes) { formatCleanupTotalSize(selectedBytes) }
 
     fun toggleSelect(mediaId: Long) {
         selectedDeleteIds = if (mediaId in selectedDeleteIds) {
@@ -184,9 +184,9 @@ fun CleanupScreen(
                         Spacer(Modifier.width(5.dp))
                         Text(
                             text = if (useSystemTrash) {
-                                "移入回收站 ${selectedDeleteIds.size} 张 ($selectedMbText)"
+                                "移入回收站 ${selectedDeleteIds.size} 张 ($selectedSizeText)"
                             } else {
-                                "清理 ${selectedDeleteIds.size} 张 ($selectedMbText)"
+                                "清理 ${selectedDeleteIds.size} 张 ($selectedSizeText)"
                             },
                             style = MaterialTheme.typography.labelMedium
                         )
@@ -410,9 +410,9 @@ fun CleanupScreen(
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = if (useSystemTrash) {
-                                "移入回收站 ${selectedDeleteIds.size} 张 ($selectedMbText)"
+                                "移入回收站 ${selectedDeleteIds.size} 张 ($selectedSizeText)"
                             } else {
-                                "清理 ${selectedDeleteIds.size} 张 ($selectedMbText)"
+                                "清理 ${selectedDeleteIds.size} 张 ($selectedSizeText)"
                             },
                             style = MaterialTheme.typography.labelMedium
                         )
@@ -488,9 +488,9 @@ fun CleanupScreen(
             text = {
                 Text(
                     text = if (useSystemTrash) {
-                        "将把选中的 ${selectedDeleteIds.size} 张照片移入系统回收站（30 天可恢复），预计可释放 $selectedMbText 空间。每组中标记为保留的照片不会被移除。"
+                        "将把选中的 ${selectedDeleteIds.size} 张照片移入系统回收站（30 天可恢复），预计可释放 $selectedSizeText 空间。每组中标记为保留的照片不会被移除。"
                     } else {
-                        "当前系统不支持回收站，删除后无法恢复。预计可释放 $selectedMbText 存储空间。每组中标记为保留的照片不会被删除。"
+                        "当前系统不支持回收站，删除后无法恢复。预计可释放 $selectedSizeText 存储空间。每组中标记为保留的照片不会被删除。"
                     },
                     color = colors.muted
                 )
@@ -516,14 +516,17 @@ fun CleanupScreen(
     }
 }
 
-private fun formatPhotoSizeSpec(bytes: Long): String {
+internal fun formatCleanupTotalSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 KB"
     val mb = bytes / (1024.0 * 1024.0)
-    return if (mb >= 1.0) {
+    return if (bytes >= 1024L * 1024L) {
         String.format(Locale.US, "%.1f MB", mb)
     } else {
         "${(bytes / 1024L).coerceAtLeast(1L)} KB"
     }
 }
+
+private fun formatPhotoSizeSpec(bytes: Long): String = formatCleanupTotalSize(bytes)
 
 private fun formatPhotoTimeSpec(dateTakenMs: Long): String {
     if (dateTakenMs <= 0L) return ""

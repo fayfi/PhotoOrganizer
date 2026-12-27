@@ -21,7 +21,7 @@ class CustomCategoryAndPromptTest {
             isUserCustom = true,
             isEnabled = true
         )
-        val rules = DefaultCategories.GENERAL_MINIMAL_RULES + decorRule
+        val rules = DefaultCategories.DEFAULT_RULES + decorRule
 
         // 1. Offline OCR match from custom description alone
         val ocrMatch = HybridClassifier.classify(
@@ -73,7 +73,7 @@ class CustomCategoryAndPromptTest {
         )
 
         val prompt = CloudContactSheetParser.buildSystemPrompt(
-            DefaultCategories.GENERAL_MINIMAL_RULES + customCoffee + disabledRule
+            DefaultCategories.DEFAULT_RULES + customCoffee + disabledRule
         )
 
         assertTrue(prompt.contains("咖啡探店"))

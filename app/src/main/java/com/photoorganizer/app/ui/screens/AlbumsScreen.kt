@@ -586,15 +586,7 @@ private fun Solution3ConfirmedSyncStrip(
     }
 }
 
-private fun formatReclaimableSize(bytes: Long): String {
-    val mb = bytes / (1024.0 * 1024.0)
-    return if (mb >= 0.1) {
-        String.format("%.1f MB", mb)
-    } else {
-        val kb = (bytes / 1024L).coerceAtLeast(1L)
-        "$kb KB"
-    }
-}
+private fun formatReclaimableSize(bytes: Long): String = formatCleanupTotalSize(bytes)
 
 @Composable
 private fun PreTriageCleanupBanner(

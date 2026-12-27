@@ -51,6 +51,9 @@ interface PhotoDao {
     @Query("SELECT * FROM photos ORDER BY dateTakenMs DESC")
     suspend fun getAllPhotosOnce(): List<PhotoEntity>
 
+    @Query("SELECT DISTINCT mainCategory FROM photos")
+    suspend fun getDistinctMainCategories(): List<String>
+
     @Query("SELECT COUNT(*) FROM photos")
     fun observeTotalCount(): Flow<Int>
 
@@ -361,6 +364,9 @@ interface CategoryDao {
 
     @Query("DELETE FROM category_definitions WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM category_definitions WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 
     @Query("DELETE FROM category_definitions WHERE mainCategory = :mainCategory")
     suspend fun deleteByMainCategory(mainCategory: String)

@@ -22,7 +22,7 @@ class CloudDynamicSubTagTest {
             isEnabled = true
         )
         val prompt = CloudContactSheetParser.buildSystemPrompt(
-            DefaultCategories.GENERAL_MINIMAL_RULES + customDecor
+            DefaultCategories.DEFAULT_RULES + customDecor
         )
 
         assertTrue(prompt.contains("subTag"))
@@ -77,7 +77,7 @@ class CloudDynamicSubTagTest {
                 },
                 {
                   "slot": "#03",
-                  "category": "个人生活与宠物",
+                  "category": "人像与日常",
                   "subTag": "猫咪特写",
                   "confidence": 0.95,
                   "reason": "橘猫近景特写"
@@ -99,7 +99,7 @@ class CloudDynamicSubTagTest {
         assertEquals("抚仙湖路线", parsed[1].subCategory)
 
         assertEquals(3, parsed[2].slotNumber)
-        assertEquals("个人生活与宠物", parsed[2].mainCategory)
+        assertEquals("人像与日常", parsed[2].mainCategory)
         assertEquals("猫咪特写", parsed[2].subCategory)
     }
 }

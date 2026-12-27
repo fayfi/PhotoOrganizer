@@ -11,8 +11,8 @@ class TriageEngineTest {
 
     private fun samplePhoto(
         id: Long,
-        main: String = "个人生活与宠物",
-        sub: String = "猫咪萌宠",
+        main: String = "人像与日常",
+        sub: String = "猫咪",
         confidence: Float = 0.80f,
         source: String = ClassificationSource.LOCAL_AI.code,
         reviewStatus: String = ReviewStatus.PENDING,
@@ -92,9 +92,9 @@ class TriageEngineTest {
         assertTrue(ConfidenceRouter.isColdStartScan(hasCompletedInitialScan = true, newPhotoCount = 55))
         assertTrue(!ConfidenceRouter.isColdStartScan(hasCompletedInitialScan = true, newPhotoCount = 12))
 
-        val enabled = setOf("游戏记录与美图", "个人生活与宠物")
+        val enabled = setOf("聊天与截图", "人像与日常")
         val highDecision = ConfidenceRouter.routeOnScan(
-            mainCategory = "游戏记录与美图",
+            mainCategory = "聊天与截图",
             confidence = 0.94f,
             isManual = false,
             existingReviewStatus = null,
@@ -134,7 +134,7 @@ class TriageEngineTest {
         assertEquals(ReviewStatus.PENDING, cloudInvalid.reviewStatus)
 
         val cloudValid = ConfidenceRouter.routeAfterCloudRefinement(
-            mainCategory = "个人生活与宠物",
+            mainCategory = "人像与日常",
             confidence = 0.93f,
             currentReviewStatus = ReviewStatus.PENDING,
             isManual = false,

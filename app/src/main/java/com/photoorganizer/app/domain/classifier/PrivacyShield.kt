@@ -79,8 +79,8 @@ object PrivacyShield {
             return PrivacyAssessment(true, "识别到银行卡号格式")
         }
 
-        if (matchedRule?.isPrivacySensitive == true) {
-            return PrivacyAssessment(true, "命中隐私敏感分类:${matchedRule.subCategory}")
+        if (matchedRule?.isPrivacySensitive == true || matchedRule?.mainCategory == "票据与证件") {
+            return PrivacyAssessment(true, "命中隐私敏感分类:${matchedRule.mainCategory}")
         }
 
         return PrivacyAssessment(false, null)

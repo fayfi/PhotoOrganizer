@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.photoorganizer.app.domain.classifier.CategoryTaxonomyHelper
 import com.photoorganizer.app.domain.classifier.DefaultCategories
 
 @Database(
@@ -26,8 +27,22 @@ abstract class AppDatabase : RoomDatabase() {
 
     suspend fun ensureDefaultCategoriesSeeded() {
         val dao = categoryDao()
-        if (dao.count() == 0) {
-            dao.upsertAll(DefaultCategories.DEFAULT_RULES.map { CategoryDefinitionEntity.fromRule(it) })
+        val existing = dao.getAllOnce()
+        val usedMains = if (existing.isNotEmpty()) {
+            photoDao().getDistinctMainCategories().toSet()
+        } else {
+            emptySet()
+        }
+        val plan = CategoryTaxonomyHelper.planLegacyBuiltInUpgrade(
+            existingRules = existing.map { it.toRule() },
+            usedPhotoMainCategories = usedMains
+        )
+        if (!plan.shouldUpgrade) return
+        if (plan.deleteRuleIds.isNotEmpty()) {
+            dao.deleteByIds(plan.deleteRuleIds)
+        }
+        if (plan.upsertRules.isNotEmpty()) {
+            dao.upsertAll(plan.upsertRules.map { CategoryDefinitionEntity.fromRule(it) })
         }
     }
 
